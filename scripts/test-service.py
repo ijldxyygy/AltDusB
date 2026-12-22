@@ -32,12 +32,70 @@ def until(check, timeout=15):
     raise AssertionError("condition timed out")
 
 
+def verify_installer(scripts: Path):
+    """Run the real customize.sh against simulated KernelSU and Magisk installers."""
+    files = [path.name for path in scripts.iterdir() if path.is_file()]
+    wrapper = (
+        "ui_print() { :; }\n"
+        'abort() { echo "ABORT: $*" >&2; exit 1; }\n'
+        "set_perm() { :; }\n"
+        'getprop() { case "$1" in '
+        "ro.product.cpu.abi) echo arm64-v8a ;; "
+        "ro.build.version.sdk) echo 34 ;; "
+        "esac; }\n"
+        '. "$MODPATH/customize.sh"\n'
+    )
+    for platform, extra in [
+        ("ksu", {"KSU": "true", "KSU_VER_CODE": "32693", "KSU_HAS_HOT_INSTALL": "true"}),
+        ("magisk", {"MAGISK_VER_CODE": "30000"}),
+    ]:
+        with tempfile.TemporaryDirectory(prefix=f"altdb-install-{platform}-") as folder:
+            modpath = Path(folder) / "module"
+            modpath.mkdir()
+            for name in files:
+                shutil.copy2(scripts / name, modpath / name)
+            (modpath / "bin").mkdir()
+            doctor = modpath / "bin" / "altdb"
+            doctor.write_text("#!/bin/sh\nexit 0\n")
+            doctor.chmod(0o755)
+            environment = dict(os.environ, MODPATH=str(modpath), **extra)
+            subprocess.run(["/bin/sh", "-c", wrapper], env=environment, check=True, timeout=10)
+            policy = (modpath / "sepolicy.rule").read_text()
+            assert (modpath / "sepolicy.magisk.rule").exists() is False
+            if platform == "ksu":
+                assert "type altdb_net domain" in policy
+                assert "allow altdb_net ksu " in policy
+                assert "magisk" not in policy
+                assert (modpath / "hotinstall.sh").is_file()
+                assert (modpath / "emulated-soft-reboot.sh").is_file()
+                assert not (modpath / "service.sh").exists()
+                assert "BUSYBOX=/data/adb/ksu/bin/busybox" in (
+                    modpath / "post-fs-data.sh"
+                ).read_text()
+            else:
+                assert "type altdb_net { domain }" in policy
+                assert "deny altdb_net magisk unix_stream_socket connectto" in policy
+                assert "allow altdb_net magisk " in policy
+                assert "ksu" not in policy
+                assert (modpath / "service.sh").is_file()
+                assert not (modpath / "hotinstall.sh").exists()
+                assert not (modpath / "emulated-soft-reboot.sh").exists()
+                assert "BUSYBOX=/data/adb/magisk/busybox" in (
+                    modpath / "post-fs-data.sh"
+                ).read_text()
+                assert "BUSYBOX=/data/adb/magisk/busybox" in (
+                    modpath / "service.sh"
+                ).read_text()
+    print("PASS dual-platform installer (KernelSU and Magisk)", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--adb", required=True, type=Path)
     parser.add_argument("--busybox", type=Path, help="run module scripts in standalone BusyBox")
     args = parser.parse_args()
+    verify_installer(Path(__file__).resolve().parents[1] / "module")
     binary = str(args.binary.resolve())
     with tempfile.TemporaryDirectory(prefix="altdb-service-") as folder:
         root = Path(folder)
@@ -64,11 +122,12 @@ def main():
                 source.replace("STATE=/data/adb/altdb", f"STATE={shlex.quote(str(state))}")
             )
         for name in ("hotinstall.sh", "post-fs-data.sh"):
-            (module / name).write_text(
-                (scripts / name).read_text().replace(
-                    "BUSYBOX=/data/adb/ksu/bin/busybox", f"BUSYBOX={shlex.quote(str(busybox))}"
+            source = (scripts / name).read_text()
+            for root_busybox in ("/data/adb/ksu/bin/busybox", "/data/adb/magisk/busybox"):
+                source = source.replace(
+                    f"BUSYBOX={root_busybox}", f"BUSYBOX={shlex.quote(str(busybox))}"
                 )
-            )
+            (module / name).write_text(source)
         (bin_dir / "getprop").write_text(f"#!/bin/sh\ncat {shlex.quote(str(boot))}\n")
         (bin_dir / "altdb").write_text(
             "#!/bin/sh\n"
@@ -85,6 +144,7 @@ def main():
         for executable in bin_dir.iterdir():
             executable.chmod(0o755)
         environment = dict(os.environ)
+        environment["KSU"] = "true"
         if args.busybox:
             environment["ASH_STANDALONE"] = "1"
         environment["PATH"] = f"{bin_dir}:{environment['PATH']}"

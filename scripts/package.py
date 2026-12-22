@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a deterministic KernelSU ZIP; reject an incorrect ELF or page size."""
+"""Build a deterministic KernelSU / Magisk ZIP; reject an incorrect ELF or page size."""
 
 import hashlib
 import argparse

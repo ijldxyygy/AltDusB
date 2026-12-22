@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Android ARM64 with cargo-ndk; optionally flash the KernelSU module via adb."""
+"""Build Android ARM64 with cargo-ndk; optionally flash the KernelSU/Magisk module via adb."""
 
 import argparse
 import os
@@ -41,7 +41,14 @@ def flash(adb, archive, reboot):
 
     try:
         run(*adb, "push", archive, remote)
-        run(*su(f"/data/adb/ksud module install {remote}"))
+        install = (
+            'if [ -d /data/adb/ksu ]; then '
+            f'/data/adb/ksud module install {remote}; '
+            'else '
+            f'magisk --install-module {remote}; '
+            'fi'
+        )
+        run(*su(install))
     finally:
         # Delete only this invocation's temporary ZIP; preserve installer errors.
         subprocess.run(su(f"rm -f {remote}"), check=False)

@@ -2,7 +2,7 @@
 use super::{Lifetime, lifecycle, monitor};
 use crate::{
     config::UsbMode,
-    unix::{ipc, ksu},
+    unix::{ipc, platform},
 };
 use anyhow::Result;
 use std::{
@@ -13,7 +13,7 @@ use std::{
 };
 
 pub fn managed() -> Result<()> {
-    ksu::child_setup()?;
+    platform::child_setup()?;
     let (mode, _) = ipc::receive::<UsbMode>(3)?;
     let report = |s: &str| {
         let _ = ipc::send(3, &s, &[]);

@@ -3,29 +3,29 @@
 ## 进程
 
 ```text
-KernelSU WebUI ── exec 固定 CLI ── root-only control.sock
-                                      │
-                         UID 0 / ksu daemon / 管理与监听
-                            │ 私有 SOCK_SEQPACKET + SCM_RIGHTS
-                            ├── UID 2000 / altdb_net 网络进程
-                            │     TLS / SPAKE2 / ADB 流 / mDNS
-                            └── 每服务独立子进程
-                                  UID 2000 / shell，或显式 UID 0 / ksu
+KernelSU WebUI / Magisk CLI ── exec 固定 CLI ── root-only control.sock
+                                           │
+                           UID 0 / ksu 或 magisk daemon / 管理与监听
+                              │ 私有 SOCK_SEQPACKET + SCM_RIGHTS
+                              ├── UID 2000 / altdb_net 网络进程
+                              │     TLS / SPAKE2 / ADB 流 / mDNS
+                              └── 每服务独立子进程
+                                    UID 2000 / shell，或显式 UID 0 / ksu 或 magisk
 ```
 
 root 管理进程创建监听套接字，检查接口、原生调试、配置、主机授权，保存状态并启动服务；不解析网络上的 ADB、TLS 或 SYNC 数据。私有 IPC 对报文、FD 数量、操作种类作限制。服务子进程通过一次性的 fd 3 bootstrap 接收数据 socket，关闭 bootstrap 后，在处理服务数据和启动命令前切换身份。
 
-网络进程先设置 KernelSU 禁止提权，清空 capabilities / bounding set、降到 UID/GID 2000，再进入 `altdb_net` 域并设置 Linux no_new_privs。网络进程只有必要的已打开 socket 使用权限，不进入 shell / ksu，不读取持久化目录。TLS 私钥通过 root 私有 IPC 进入网络进程，磁盘副本仅 root 可读。
+网络进程先按 root 方案设置禁止提权（KernelSU 为 `KSU_NO_NEW_PRIVS` ioctl；Magisk 为 seccomp 过滤器，禁止 `execve`、`execveat`、`connect` 和 `socket(AF_UNIX, ...)`，关闭 MagiskSU 的 IPC 路径），清空 capabilities / bounding set、降到 UID/GID 2000，再进入 enforcing 的 `altdb_net` 域并设置 Linux no_new_privs。网络进程只有必要的已打开 socket 使用权限，不进入 shell / ksu / magisk，不读取持久化目录。TLS 私钥通过 root 私有 IPC 进入网络进程，磁盘副本仅 root 可读。
 
-普通服务采用 AOSP shell 基础附加组；在离开 ksu 域前完成 UID/GID 和 capabilities 降权，再进入 shell 域。shell 能否通过 `su` 提权由 KernelSU 的 shell 授权决定。root 模式只改变服务身份，网络进程始终保持禁止提权。
+普通服务采用 AOSP shell 基础附加组；在离开 root 域前完成 UID/GID 和 capabilities 降权，再进入 shell 域。shell 能否通过 `su` 提权由当前管理器的 shell 授权决定。root 模式只改变服务身份，网络进程始终保持禁止提权。
 
-启动服务和 shell 时先清空环境，再从父进程按白名单传递 Android 运行时目录、存储目录和 classpath；`BOOTCLASSPATH` 等沿用设备 init/APEX 提供的值，不硬编码框架 jar 列表。这样保留 `app_process` / scrcpy 所需环境，同时不继承 `LD_*`、`CLASSPATH`、shell 启动钩子或 KernelSU 的 `ASH_STANDALONE`；客户端可在自己的 shell 命令中显式设置 `CLASSPATH`。网络进程不接收这组运行时变量。shell 的基础 PATH 包含系统及 ART/runtime APEX 等目录，并设置 HOME、TMPDIR、SHELL、TERM、USER 和 LOGNAME。root shell 在 PATH 末尾追加 `/data/adb/ksu/bin`，且在 `/data/adb/ksu/.ksurc` 为文件时显式设置 `ENV` 指向它，由交互式 shell 加载；非交互式 `shell -c` / exec 命令不执行 rc 文件。`adb unroot` 后新建 shell 恢复基础环境。daemon 应由正常 KernelSU 启动环境拉起。平台依据：[init 环境](https://android.googlesource.com/platform/system/core/+/refs/heads/main/rootdir/init.environ.rc.in)、[adbd shell 环境](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/shell_service.cpp)、[KernelSU root shell](https://github.com/tiann/KernelSU/blob/main/userspace/ksud/src/su.rs)。
+启动服务和 shell 时先清空环境，再从父进程按白名单传递 Android 运行时目录、存储目录和 classpath；`BOOTCLASSPATH` 等沿用设备 init/APEX 提供的值，不硬编码框架 jar 列表。这样保留 `app_process` / scrcpy 所需环境，同时不继承 `LD_*`、`CLASSPATH`、shell 启动钩子或模块脚本的 `ASH_STANDALONE`；客户端可在自己的 shell 命令中显式设置 `CLASSPATH`。网络进程不接收这组运行时变量。shell 的基础 PATH 包含系统及 ART/runtime APEX 等目录，并设置 HOME、TMPDIR、SHELL、TERM、USER 和 LOGNAME。root shell 在 PATH 末尾追加当前管理器的 bin 目录（KernelSU `/data/adb/ksu/bin`，Magisk `/data/adb/magisk`）；KernelSU 且在 `/data/adb/ksu/.ksurc` 为文件时显式设置 `ENV` 指向它，由交互式 shell 加载，Magisk 没有对应 rc。非交互式 `shell -c` / exec 命令不执行 rc 文件。`adb unroot` 后新建 shell 恢复基础环境。daemon 应由正常的管理器启动环境拉起。平台依据：[init 环境](https://android.googlesource.com/platform/system/core/+/refs/heads/main/rootdir/init.environ.rc.in)、[adbd shell 环境](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/shell_service.cpp)、[KernelSU root shell](https://github.com/tiann/KernelSU/blob/main/userspace/ksud/src/su.rs)、[MagiskSU](https://github.com/topjohnwu/Magisk/blob/master/native/src/core/su/su.cpp)。
 
-官方 KernelSU 的 root context 为 `u:r:ksu:s0`。KernelSU 自带策略已将 ksu 设为 permissive，并允许其他 domain 使用其 FD、发送 SIGCHLD，以及进行 Unix stream socket 的 read/write/connectto/getopt/getattr；模块不重复添加这些规则。permissive 作用于执行操作的源域，不会自动免除 enforcing 网络进程对 ksu 标签 socket 的检查。管理进程创建并传递的 TCP/UDP socket，以及 Unix socket 的 setopt/ioctl/shutdown，仍由模块按具体操作授权；reverse 监听由 shell 创建，单独保留对 shell 标签 socket 的使用权限。依据：[KernelSU v3.2.5 域定义](https://github.com/tiann/KernelSU/blob/v3.2.5/kernel/selinux/selinux.h)、[内置策略](https://github.com/tiann/KernelSU/blob/v3.2.5/kernel/selinux/rules.c)。
+KernelSU 的 root context 为 `u:r:ksu:s0`，Magisk 为 `u:r:magisk:s0`。两者自带策略均把各自 root 域设为 permissive，并允许其他 domain 使用其 FD、发送 SIGCHLD；Magisk 的 `unix_stream_socket connectto` 仅授予客户端白名单，不含 `altdb_net`。permissive 作用于执行操作的源域，不会自动免除 enforcing 网络进程对 root 标签 socket 的检查。管理进程创建并传递的 TCP/UDP socket，以及 Unix socket 的 setopt/ioctl/shutdown，仍由模块按具体操作授权；reverse 监听由 shell 创建，单独保留对 shell 标签 socket 的使用权限。Magisk 规则中额外以 `deny altdb_net magisk unix_stream_socket connectto` 阻断 MagiskSU IPC，并与 seccomp 过滤器形成双层隔离。依据：[KernelSU v3.2.5 域定义](https://github.com/tiann/KernelSU/blob/v3.2.5/kernel/selinux/selinux.h)、[KernelSU 内置策略](https://github.com/tiann/KernelSU/blob/v3.2.5/kernel/selinux/rules.c)、[Magisk 内置策略](https://github.com/topjohnwu/Magisk/blob/master/native/src/sepolicy/rules.rs)。
 
-root 服务本身具有设备 root 权限，能修改系统与模块；不把允许 adb root 描述成沙箱。独立非 KernelSU root 通道不属于 KSU_NO_NEW_PRIVS 的保护范围。
+root 服务本身具有设备 root 权限，能修改系统与模块；不把允许 adb root 描述成沙箱。独立非本模块的 root 通道不属于本模块隔离机制的保护范围。
 
-安装和启动要求 KernelSU 内核版本 32525+、UAPI >= 2，不设 UAPI 上限；同时在独立进程实际调用 `KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT`，探测失败仍拒绝运行。UAPI 3 引入 scoped su-session FD，UAPI 4 新增 BUNDLED 信息标志；altdb 使用的 16 字节 GET_INFO 结构、查询 ioctl 和禁止提权 ioctl 保持兼容。flags/features 是元数据，不作为禁止提权能力证明。低于最低要求时，报错包含实际内核/UAPI 版本和最低要求。接口依据：[v3.2.5](https://github.com/tiann/KernelSU/blob/v3.2.5/uapi/supercall.h)、[UAPI 4](https://github.com/tiann/KernelSU/blob/main/uapi/supercall.h)；源码兼容性核对不替代真机的 su 隔离验收。
+KernelSU 安装和启动要求内核版本 32525+、UAPI >= 2，不设 UAPI 上限；同时在独立进程实际调用 `KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT`，探测失败仍拒绝运行。UAPI 3 引入 scoped su-session FD，UAPI 4 新增 BUNDLED 信息标志；altdb 使用的 16 字节 GET_INFO 结构、查询 ioctl 和禁止提权 ioctl 保持兼容。flags/features 是元数据，不作为禁止提权能力证明。Magisk 要求 v28.0（28000）+（含 16 KB 页支持），安装与启动时探测 `magisk -V` 并在独立进程验证 seccomp 过滤器可安装且能阻断 `execve`。低于最低要求时，报错包含实际版本和最低要求。接口依据：[KernelSU v3.2.5](https://github.com/tiann/KernelSU/blob/v3.2.5/uapi/supercall.h)、[UAPI 4](https://github.com/tiann/KernelSU/blob/main/uapi/supercall.h)、[Magisk sepolicy 语句](https://topjohnwu.github.io/Magisk/tools.html)；源码兼容性核对不替代真机的 su 隔离验收。
 
 网络进程在技术上也可以从 ksu 切换为 `u:r:adbd:s0`，同时保持 UID 2000 和 capabilities 清零。复用意味着采用 ROM 给原生 adbd 的整套 SELinux 授权，其中包括 USB、调试文件和系统属性等与纯网络解析无关的访问；本实现按独立网络域的边界使用 `altdb_net`。仅替换进程 context 不会重标记管理进程已创建的 socket，复用 adbd 时也需要核对继承 socket 的标签和权限。参见 [AOSP adbd 策略](https://android.googlesource.com/platform/system/sepolicy/+/refs/heads/main/private/adbd.te)。
 
@@ -83,6 +83,8 @@ mDNS 监听仅在已绑定的局域网接口（Wi-Fi 与物理以太网）上绑
 
 配置和主机列表修改采用私有同目录临时文件、fsync 和 rename；内存配置在保存成功后更新。daemon 与 watchdog.sh 分别持有 daemon.lock / service.lock 的 flock。post-fs-data.sh 以独立标准输入输出后台启动 watchdog.sh；看护脚本不等待 boot_completed，先取得锁，重复调用直接退出；锁放在持久数据目录，避免模块更新替换目录后产生第二个看护进程。daemon 不继承脚本锁，崩溃后由原看护进程退避重启；HUP 不停止看护进程。禁用/卸载标记及 TERM/INT 会触发停止，进程退出自动释放锁，无需删除锁文件；模块不覆盖系统文件。
 
+单一 ZIP 通过安装器环境变量区分平台：`KSU=true` 为 KernelSU，否则为 Magisk（`MAGISK_VER_CODE >= 28000`）。customize.sh 校验架构、系统版本和根目录环境后，把 `sepolicy.magisk.rule` 覆盖为 `sepolicy.rule` 并移除 KernelSU 专用钩子或 `service.sh`。Magisk 在 pre-init 从预置分区加载 `sepolicy.rule`，不擦除 cache/metadata 才能保留规则；启动阶段 `post-fs-data.sh` 与 `service.sh` 均使用 `/data/adb/magisk/busybox` 的 standalone 模式拉起同一个受 flock 保护的看护脚本，更新需重启生效。KernelSU 使用 `/data/adb/ksu/bin/busybox`。
+
 安装器提供 `KSU_HAS_HOT_INSTALL=true` 时，customize.sh 请求热安装并指定 hotinstall.sh。KernelSU 换入新模块目录、加载 sepolicy.rule 后执行钩子；钩子强制停止旧 daemon 和看护脚本，等待两个持久锁释放，再以独立标准输入输出后台启动新版 watchdog.sh。停止与启动均显式使用 `/data/adb/ksu/bin/busybox sh` 并保留 standalone 模式，避免 nohup 经 PATH 启动系统 sh 后丢失 flock 等 applet。停止阶段的 CLI 限时五秒，两个锁共用二十秒等待预算；已开机时再给控制接口四秒就绪时间，失败则在安装日志提示。daemon 最近一次启动的输出保存在私有目录的 service.log。热安装会断开现有会话，配置、身份和配对记录保留；不支持热安装的安装器继续走重启流程。接口依据：[KernelSU 热安装提交](https://github.com/tiann/KernelSU/commit/200818cabf8ff8ba857dee068c5fae5ae63ae6aa)。
 
 [KernelSU 的软重启流程](https://github.com/tiann/KernelSU/blob/main/userspace/ksud/src/soft_reboot.rs)在替换待更新模块前执行 `emulated-soft-reboot.sh`。没有 `update` 标记时直接返回，保留 daemon 和现有会话；有标记时写入持久目录中的 `service.stop`，通过 `ctl stop` 请求 daemon 清理退出，并等待看护脚本和 daemon 的锁释放。看护脚本在等待开机、运行和崩溃退避期间均响应停止请求，新看护脚本取得锁后才清除该请求。走重启更新路径时，仅安装更新不会立即停止服务。不支持热安装时，首次从不含此钩子的旧版本升级应完整重启一次，使后续软重启能调用已安装的钩子。
@@ -96,7 +98,7 @@ mDNS 监听仅在已绑定的局域网接口（Wi-Fi 与物理以太网）上绑
 - 若内核不支持新接口或系统拒绝该挂载方式，辅助线程调用 `unshare(CLONE_NEWNS)`，仅将覆盖挂载点的现有数据挂载设为非递归 `MS_PRIVATE`，再用传统 `mount`。会话持有辅助线程的命名空间 FD，服务进程保留原命名空间。隔离失败时终止会话。端点注册、认证失败或设备忙不会触发重新挂载。ConfigFS 的 USB 函数和物理枚举仍然可观察。
 - 仅开机模式在系统调试服务接管、授权失效或 `sys.boot_completed=1` 时让出。启动早期读取原生属性与进程，不依赖网络或设置服务。早期优先使用空闲的备用 Gadget，没有备用时可使用现有空配置。主配置开始接管后让出控制器，尝试加入待绑定配置或已枚举的复合设备。控制器交接会断开原 Shell，仍有一段不可用的窗口。
 - 永久模式在开机救援结束后继续观察系统 USB，原生 adbd 优先。在已枚举的连接上加入临时 ADB 函数时需要重新枚举。未认证时不循环打断同一次连接。退出时复查链接归属，独立 guard 监视控制进程的 IPC，异常关闭时尝试回滚。
-- USB 使用 stock ADB AUTH，数据没有 TLS 加密。只信任已有的 TCP 配对密钥，vsock 的宿主授权不延伸到 USB。解析和签名验证在受限的 `altdb_net` 进程内完成。服务以 shell 权限运行，支持 shell、PTY、exec 和 SYNC。KernelSU 对 shell 的 su 授权仍然生效。
+- USB 使用 stock ADB AUTH，数据没有 TLS 加密。只信任已有的 TCP 配对密钥，vsock 的宿主授权不延伸到 USB。解析和签名验证在受限的 `altdb_net` 进程内完成。服务以 shell 权限运行，支持 shell、PTY、exec 和 SYNC。当前管理器对 shell 的 su 授权仍然生效。
 
 ## 代码导航
 
@@ -106,5 +108,5 @@ mDNS 监听仅在已绑定的局域网接口（Wi-Fi 与物理以太网）上绑
 - `src/unix/transport.rs`：流复用、ACK、reverse。
 - `src/unix/services.rs`、`services/sync.rs`：独立服务、PTY 和 SYNC。
 - `src/unix/pty.rs`：PTY 分配、私有 devpts 和 namespace 生命周期。
-- `src/unix/ksu.rs`、`network.rs`、`mdns.rs`、`store.rs`：平台能力与持久化。
-- `webui/`、`module/`、`scripts/`：本地管理页面、模块脚本、构建和互操作测试。
+- `src/unix/platform.rs`、`ksu.rs`、`magisk.rs`、`network.rs`、`mdns.rs`、`store.rs`：平台检测、权限隔离与持久化。
+- `webui/`、`module/`（`sepolicy.rule`、`sepolicy.magisk.rule`、`service.sh`）、`scripts/`：本地管理页面、双平台模块脚本、构建和互操作测试。

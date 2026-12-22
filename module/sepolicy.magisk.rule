@@ -1,0 +1,31 @@
+# Network parsing domain. Services themselves transition to shell (or magisk).
+type altdb_net { domain }
+# Magisk's built-in policy makes magisk permissive and grants domain -> magisk
+# sigchld and fd use. Unlike KernelSU it grants no unix_stream_socket access on
+# magisk-labeled sockets, so read/write/getopt/getattr on the supervisor's
+# inherited IPC socketpair must be granted here explicitly. unix_stream_socket
+# connectto stays denied as defense in depth: the worker talks over inherited
+# FDs only, and seccomp blocks connect() regardless.
+deny altdb_net magisk unix_stream_socket connectto
+allow altdb_net altdb_net process { fork sigchld }
+allow altdb_net altdb_net fd use
+allow altdb_net shell fd use
+allow altdb_net magisk unix_stream_socket { read write getattr getopt setopt ioctl shutdown }
+allow altdb_net altdb_net unix_stream_socket { create read write getattr getopt setopt ioctl shutdown }
+allow altdb_net altdb_net tcp_socket { create read write getattr getopt setopt ioctl accept listen shutdown }
+allow altdb_net magisk tcp_socket { read write getattr getopt setopt ioctl accept listen shutdown }
+allow altdb_net magisk vsock_socket { read write getattr getopt setopt ioctl accept listen shutdown }
+allow altdb_net altdb_net vsock_socket { read write getattr getopt setopt ioctl accept listen shutdown }
+# Reverse listeners are created after the binder drops to shell. Their labels
+# remain shell when passed through the supervisor to the network process.
+allow altdb_net shell tcp_socket { read write getattr getopt setopt ioctl accept listen shutdown }
+allow altdb_net shell unix_stream_socket { read write getattr getopt setopt ioctl accept listen shutdown }
+allow altdb_net altdb_net udp_socket { read write getattr getopt setopt ioctl sendto recvfrom }
+allow altdb_net magisk udp_socket { read write getattr getopt setopt ioctl sendto recvfrom }
+allow altdb_net node node { recvfrom sendto }
+allow altdb_net netif netif { ingress egress }
+allow altdb_net system_file file { read open getattr map }
+allow altdb_net system_lib_file file { read open getattr map }
+allow altdb_net null_device chr_file { read write getattr }
+allow altdb_net random_device chr_file { read open getattr }
+allow shell magisk unix_stream_socket { setopt ioctl shutdown }

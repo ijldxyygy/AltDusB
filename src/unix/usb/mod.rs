@@ -17,7 +17,7 @@ use crate::{
     unix::{
         daemon,
         ipc::{self, Message, Request, ServiceStart},
-        ksu, services, store,
+        platform, services, store,
     },
 };
 use anyhow::{Result, bail, ensure};
@@ -56,14 +56,14 @@ impl Lifetime {
 // Only an explicit boot-only session can precede Android's settings service.
 struct Policy {
     lifetime: Lifetime,
-    monitor: Option<ksu::NativeMonitor>,
+    monitor: Option<platform::NativeMonitor>,
 }
 
 impl Policy {
     fn new(lifetime: Lifetime) -> Result<Self> {
-        lifetime.check_boot(&ksu::property("sys.boot_completed")?)?;
+        lifetime.check_boot(&platform::property("sys.boot_completed")?)?;
         let monitor = if lifetime == Lifetime::Runtime {
-            let monitor = ksu::NativeMonitor::start()?;
+            let monitor = platform::NativeMonitor::start()?;
             monitor.wait_first_check()?;
             Some(monitor)
         } else {
@@ -74,15 +74,15 @@ impl Policy {
 
     fn check(&self, peer: Option<&str>) -> Result<(Vec<Host>, bool)> {
         self.lifetime
-            .check_boot(&ksu::property("sys.boot_completed")?)?;
-        if let Some(reason) = ksu::native_properties()? {
+            .check_boot(&platform::property("sys.boot_completed")?)?;
+        if let Some(reason) = platform::native_properties()? {
             bail!("{reason}")
         }
         if let Some(monitor) = &self.monitor {
             if let (Some(reason), _) = monitor.status(false) {
                 bail!("{reason}")
             }
-        } else if let Some(reason) = ksu::native_processes()? {
+        } else if let Some(reason) = platform::native_processes()? {
             bail!("{reason}")
         }
         authorize(Path::new(DATA_DIR), peer)
@@ -256,7 +256,7 @@ impl Supervisor {
 }
 
 pub fn run(lifetime: Lifetime, early: bool) -> Result<()> {
-    ksu::check()?;
+    platform::check()?;
     let policy = Policy::new(lifetime)?;
     policy.check(None)?;
     let stage = if early {

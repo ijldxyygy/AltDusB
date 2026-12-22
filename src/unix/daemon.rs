@@ -1,6 +1,6 @@
 use super::{
     ipc::{self, Message, Request, ServiceStart},
-    ksu, mdns, network,
+    mdns, network, platform,
     socket::{self, Endpoint},
     store::Store,
 };
@@ -583,7 +583,7 @@ pub fn run(path: &Path, test: bool) -> Result<()> {
         "test mode is unavailable on Android"
     );
     if !test {
-        ksu::check()?;
+        platform::check()?;
     }
     STOP.store(false, Ordering::Relaxed);
     unsafe {
@@ -625,9 +625,9 @@ pub fn run(path: &Path, test: bool) -> Result<()> {
     let native_monitor = if test {
         None
     } else {
-        Some(ksu::NativeMonitor::start()?)
+        Some(platform::NativeMonitor::start()?)
     };
-    let properties_changed = ksu::watch_properties();
+    let properties_changed = platform::watch_properties();
     while !d.quit && !STOP.load(Ordering::Relaxed) {
         if let Ok((mut socket, _)) = control.accept() {
             let result = (|| -> Result<Value> {
@@ -693,7 +693,10 @@ pub fn run(path: &Path, test: bool) -> Result<()> {
                     _ => d.stop("error", "Network worker communication failed"),
                 }
             } else if pfd.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
-                d.stop("error", "Network worker exited; check SELinux and KernelSU");
+                d.stop(
+                    "error",
+                    "Network worker exited; check SELinux and root solution",
+                );
             }
         }
         d.services.retain_mut(|s| {
@@ -724,7 +727,7 @@ pub fn run(path: &Path, test: bool) -> Result<()> {
                 let (reason, waiting_settings) = if test {
                     (None, false)
                 } else {
-                    match ksu::native_properties() {
+                    match platform::native_properties() {
                         Ok(Some(reason)) => (Some(reason), false),
                         Ok(None) => native_monitor
                             .as_ref()
@@ -741,14 +744,14 @@ pub fn run(path: &Path, test: bool) -> Result<()> {
                 if let Some(reason) = reason {
                     d.stop("paused_native", &reason);
                 } else if waiting_settings {
-                    if d.reason != ksu::SETTINGS_UNAVAILABLE {
-                        d.reason = ksu::SETTINGS_UNAVAILABLE.into();
-                        d.log(ksu::SETTINGS_UNAVAILABLE);
+                    if d.reason != platform::SETTINGS_UNAVAILABLE {
+                        d.reason = platform::SETTINGS_UNAVAILABLE.into();
+                        d.log(platform::SETTINGS_UNAVAILABLE);
                     }
                     // Keep the worker, sessions, port and interface-bound sockets.
                     // Do not rotate on transient framework network snapshots.
                 } else {
-                    if d.reason == ksu::SETTINGS_UNAVAILABLE {
+                    if d.reason == platform::SETTINGS_UNAVAILABLE {
                         d.reason.clear();
                         d.log("Debugging settings are available again");
                     }

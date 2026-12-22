@@ -109,10 +109,11 @@ README 已改为简洁英文模块说明，不包含构建内容。WebUI 支持�
 已收到手机连接正常的用户反馈；以下项目尚无完整的设备测试记录，不能标记为通过：
 
 - Android 11 与较新 Android 版本，分别覆盖 4 KB 和 16 KB 页大小。
-- 官方 KernelSU 3.2.5+ 的版本/UAPI/禁止提权安装拒绝与启动复查，包括内核降级。
-- shell 的 `su` 提权遵循 KernelSU 授权；分别在授权和未授权时覆盖子 shell / exec / PTY。网络进程仍设置可继承的禁止提权标志。
-- enforcing SELinux 下网络进程 `u:r:altdb_net:s0`、UID 2000、capabilities 清零；普通服务 shell 域与附加组；root 服务 `u:r:ksu:s0`。检查继承的 ksu 标签 TCP/UDP/Unix socket 与 shell 标签 reverse socket 的实际 AVC。
-- adb root 开关的启用和禁用、多电脑同时连接、关闭 adb root 立即停止会话和 root 模式；确认它不改变 KernelSU 的 shell 授权。
+- 官方 KernelSU 3.2.5+ 与 Magisk 28.0+ 的版本/UAPI/禁止提权安装拒绝与启动复查，包括内核或管理器降级。
+- shell 的 `su` 提权遵循当前管理器的授权；分别在授权和未授权时覆盖子 shell / exec / PTY。网络进程仍设置可继承的禁止提权标志。
+- enforcing SELinux 下网络进程 `u:r:altdb_net:s0`、UID 2000、capabilities 清零；普通服务 shell 域与附加组；root 服务 `u:r:ksu:s0`（KernelSU）或 `u:r:magisk:s0`（Magisk）。检查继承的 root 域标签 TCP/UDP/Unix socket 与 shell 标签 reverse socket 的实际 AVC。
+- Magisk 的 `sepolicy.rule` 在 pre-init 正确加载：`deny altdb_net magisk unix_stream_socket connectto` 生效，且网络进程的 seccomp 过滤器阻断 `execve` / `execveat` / `connect` / `socket(AF_UNIX)`；`post-fs-data.sh` 与 `service.sh` 的 flock 互斥及 CLI 配对流程正常。
+- adb root 开关的启用和禁用、多电脑同时连接、关闭 adb root 立即停止会话和 root 模式；确认它不改变当前管理器的 shell 授权。
 - 真实 `install` / `install-multiple` / `uninstall`、logcat、reboot、shell v2 终端 resize、SYNC v1 客户端。
 - 原生 USB / 无线调试开启、关闭、adbd 残留/重启和关键状态不可读；暂停时监听、会话、转发及 mDNS 全部关闭。
 - 从未开启原生调试的冷启动，无需先开关调试即可确认状态；同一手机/网络下复测交互式 shell 输入延迟和新命令响应。
@@ -136,13 +137,13 @@ README 已改为简洁英文模块说明，不包含构建内容。WebUI 支持�
 /data/adb/modules/altdb/bin/altdb doctor --verify-su-isolation
 ```
 
-命令在两个独立进程中使用与普通服务相同的 UID/GID、capabilities 和 shell SELinux 域：基线允许 su 必须得到 UID 0；诊断进程额外设置 KSU_NO_NEW_PRIVS 后的 su 必须失败或不能得到 UID 0。只有两项均满足才返回 `ksu_no_new_privs_blocks_su: true`。普通 shell 服务不设置此标志，网络进程仍设置；该诊断验证内核标志，不替代网络进程实际身份和 SELinux 检查。命令不更改 KernelSU 的 shell 授权或模块配置。基线未获 root / 超时表示“前置条件未满足”，不等价于隔离成功。
+命令在两个独立进程中使用与普通服务相同的 UID/GID、capabilities 和 shell SELinux 域：基线允许 su 必须得到 UID 0；诊断进程额外设置 KSU_NO_NEW_PRIVS（KernelSU）或安装 seccomp 过滤器（Magisk）后的 su 必须失败或不能得到 UID 0。只有两项均满足才返回 `isolation_blocks_su: true`，并报告 `platform` 与 `isolation` 字段。普通 shell 服务不设置此限制，网络进程仍设置；该诊断验证隔离机制，不替代网络进程实际身份和 SELinux 检查。命令不更改管理器的 shell 授权或模块配置。基线未获 root / 超时表示“前置条件未满足”，不等价于隔离成功。
 
 再经真实配对连接测试：关闭 adb root 时 `adb shell id` 应为 UID 2000，`adb shell su -c id` 的结果取决于 KernelSU 的 shell 授权；允许 adb root 后再执行 root，TLS 连接保持，新服务应为 UID 0。执行 unroot 后新服务应为 UID 2000，已有服务保持原权限；冲突恢复或服务重启后也应回到 shell 模式，shell 使用 su 仍遵循 KernelSU 授权。
 
 ## 复现实验与记录
 
-使用方法见 [README](../README.md)，开发验证命令见[构建与开发](BUILD.md)。每次设备验收记录 Android 版本、内核、KernelSU Manager/内核版本、页大小、设备网络接口、模块 SHA256、测试命令和结果；不要记录配对码、私钥、实际命令内容或文件内容到模块诊断日志。
+使用方法见 [README](../README.md)，开发验证命令见[构建与开发](BUILD.md)。每次设备验收记录 Android 版本、内核、root 平台与管理器/内核版本（KernelSU Manager 或 Magisk）、页大小、设备网络接口、模块 SHA256、测试命令和结果；不要记录配对码、私钥、实际命令内容或文件内容到模块诊断日志。
 
 已修复并纳入端到端回归的缺陷：raw exec 的 socket→pipe splice 导致 shell 退出卡住；PTY parent 持有 slave；exec-in 最后 WRTE 与 CLSE 同批到达丢尾部；主机撤销与认证回执竞争；配对先确认后落盘的顺序；持续背压时 TLS 已消费缓冲前缀未释放。
 

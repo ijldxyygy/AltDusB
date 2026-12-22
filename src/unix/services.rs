@@ -2,7 +2,7 @@ pub mod sync;
 use super::{
     environment,
     ipc::{self, ServiceStart},
-    ksu, network, pty,
+    network, platform, pty,
 };
 use crate::protocol::{self, CHUNK};
 use anyhow::{Result, bail, ensure};
@@ -36,7 +36,7 @@ extern "C" fn terminate(_: i32) {
 }
 
 pub fn run() -> Result<()> {
-    ksu::child_setup()?;
+    platform::child_setup()?;
     let bootstrap = unsafe { OwnedFd::from_raw_fd(3) };
     let (start, mut fds) = ipc::receive::<ServiceStart>(bootstrap.as_raw_fd())?;
     ensure!(fds.len() == 1, "service requires one data descriptor");
@@ -52,7 +52,7 @@ pub fn run() -> Result<()> {
     } else {
         None
     };
-    ksu::restrict_service(start.root, start.test)?;
+    platform::restrict_service(start.root, start.test)?;
     if start.bind {
         let (fd, spec) = network::reverse_listener(&start.name)?;
         ipc::send(stream.as_raw_fd(), &spec, &[fd.as_raw_fd()])?;
@@ -302,14 +302,22 @@ fn shell(
     if !args.command.is_empty() {
         command.args(["-c", &args.command]);
     }
+    let root_path = if root {
+        Some(if test {
+            "/data/adb/ksu/bin"
+        } else {
+            platform::check()?.root_bin_dir()
+        })
+    } else {
+        None
+    };
     command
         .env_clear()
         .env(
             "PATH",
-            if root {
-                format!("{path}:/data/adb/ksu/bin")
-            } else {
-                path.to_owned()
+            match root_path {
+                Some(dir) => format!("{path}:{dir}"),
+                None => path.to_owned(),
             },
         )
         .env("HOME", if test { "/tmp" } else { "/data/local/tmp" })
@@ -320,10 +328,14 @@ fn shell(
         .env("LOGNAME", user)
         .current_dir("/");
     environment::inherit_android_runtime(&mut command);
-    // Match KernelSU: ENV is sourced by interactive shells only. Do not
-    // prepend rc commands to shell -c / exec services or alter their output.
-    if root && std::path::Path::new("/data/adb/ksu/.ksurc").is_file() {
-        command.env("ENV", "/data/adb/ksu/.ksurc");
+    // Match KernelSU's .ksurc handling when present; Magisk has no equivalent.
+    // ENV is sourced by interactive shells only, never by shell -c / exec services.
+    if root
+        && !test
+        && let Some(rc) = platform::check()?.root_rc()
+        && std::path::Path::new(rc).is_file()
+    {
+        command.env("ENV", rc);
     }
     let mut terminal = None;
     if args.pty {

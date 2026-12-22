@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     config::DATA_DIR,
-    unix::{ipc, ksu},
+    unix::{ipc, platform},
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -309,7 +309,7 @@ fn session(
 }
 
 pub(super) fn run(mode: Lifetime, log: impl Fn(&str)) -> Result<()> {
-    ksu::check()?;
+    platform::check()?;
     let lock = File::options()
         .read(true)
         .write(true)

@@ -1,3 +1,6 @@
+//! KernelSU driver interface plus shared Android process/property utilities.
+//! Platform selection and privilege transitions live in `platform.rs`.
+
 use crate::config::MIN_KSU;
 use anyhow::{Result, ensure};
 use serde::Serialize;
@@ -7,19 +10,18 @@ use std::{
     fs,
     io::Read,
     mem,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::process::CommandExt,
-    },
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
     time::{Duration, Instant},
 };
 
+pub const ROOT_CONTEXT: &str = "u:r:ksu:s0";
 const GET_INFO: libc::c_ulong = 0x80104b02;
 const DISABLE_ESCAPE: libc::c_ulong = 0x4b15;
 #[repr(C)]
-#[derive(Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Info {
     pub version: u32,
     pub flags: u32,
@@ -27,7 +29,7 @@ pub struct Info {
     pub uapi_version: u32,
 }
 
-fn validate_info(info: &Info) -> Result<()> {
+pub(super) fn validate_info(info: &Info) -> Result<()> {
     ensure!(
         info.version >= MIN_KSU,
         "requires KernelSU v3.2.5 / {MIN_KSU}+; detected kernel {}",
@@ -84,151 +86,12 @@ pub fn prevent_escalation() -> Result<()> {
     Ok(())
 }
 
-pub fn check() -> Result<Info> {
-    ensure!(unsafe { libc::geteuid() } == 0, "requires root");
-    ensure!(
-        property("ro.build.version.sdk")?.parse::<u32>()? >= 30,
-        "requires Android 11+"
-    );
-    ensure!(cfg!(target_arch = "aarch64"), "requires ARM64");
-    let info = info()?;
-    validate_info(&info)?;
-    // Probe in a disposable process: this flag must never taint the supervisor.
-    let status = Command::new(std::env::current_exe()?)
-        .arg("probe-ksu")
-        .status()?;
-    ensure!(
-        status.success(),
-        "kernel does not implement KSU_NO_NEW_PRIVS"
-    );
-    Ok(info)
-}
-
 pub fn context(name: &str) -> Result<()> {
     fs::write("/proc/thread-self/attr/current", name)?;
     Ok(())
 }
-/// Invoked only in a disposable local diagnostic process. It execs su after
-/// dropping to the normal shell service identity. Only the blocked diagnostic
-/// applies KSU_NO_NEW_PRIVS; normal shell services follow KernelSU authorization.
-pub fn probe_shell_su(allow: bool) -> Result<()> {
-    use std::os::unix::process::CommandExt;
-    ensure!(unsafe { libc::geteuid() } == 0, "probe requires root");
-    if !allow {
-        prevent_escalation()?;
-    }
-    restrict_service(false, false)?;
-    let error = Command::new("/system/bin/su")
-        .args(["-c", "id -u"])
-        .env_clear()
-        .env("PATH", "/system/bin:/system/xbin")
-        .exec();
-    Err(error.into())
-}
 
-pub fn verify_su_isolation() -> Result<()> {
-    use std::os::unix::process::CommandExt;
-    let mut outcomes = vec![];
-    for mode in ["allow", "block"] {
-        let mut command = Command::new(std::env::current_exe()?);
-        command
-            .args(["probe-shell-su", mode])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setpgid(0, 0) < 0
-                    || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut child = command.spawn()?;
-        let mut output = child.stdout.take().unwrap();
-        let reader = std::thread::spawn(move || {
-            let mut data = vec![];
-            output
-                .by_ref()
-                .take(1024)
-                .read_to_end(&mut data)
-                .map(|_| data)
-        });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.wait();
-                anyhow::bail!("su probe timed out; pre-authorize shell in KernelSU before testing")
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        let bytes = reader
-            .join()
-            .map_err(|_| anyhow::anyhow!("probe reader failed"))??;
-        outcomes.push(status.success() && bytes == b"0\n");
-    }
-    ensure!(
-        outcomes[0],
-        "baseline su did not obtain root; authorize shell in KernelSU and repeat"
-    );
-    ensure!(!outcomes[1], "KSU_NO_NEW_PRIVS failed to block su");
-    Ok(())
-}
-
-pub fn restrict_network(test: bool) -> Result<()> {
-    if test {
-        ensure!(
-            !cfg!(target_os = "android"),
-            "test mode is unavailable on Android"
-        );
-        return Ok(());
-    }
-    prevent_escalation()?;
-    identity(2000, &[3003])?;
-    context("u:r:altdb_net:s0")?;
-    ensure!(
-        unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } == 0,
-        "no_new_privs failed"
-    );
-    ensure!(
-        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } == 0,
-        "dump protection failed"
-    );
-    Ok(())
-}
-
-pub fn restrict_service(root: bool, test: bool) -> Result<()> {
-    if test {
-        ensure!(
-            !cfg!(target_os = "android"),
-            "test mode is unavailable on Android"
-        );
-        return Ok(());
-    }
-    if root {
-        context("u:r:ksu:s0")?;
-        return Ok(());
-    }
-    // AOSP adbd supplemental groups, API 30 baseline.
-    identity(
-        2000,
-        &[
-            1004, 1007, 1011, 1015, 1028, 1078, 3001, 3002, 3003, 3006, 3009, 3011,
-        ],
-    )?;
-    context("u:r:shell:s0")?;
-    Ok(())
-}
-
-fn identity(uid: u32, groups: &[u32]) -> Result<()> {
+pub(super) fn identity(uid: u32, groups: &[u32]) -> Result<()> {
     // Drop the capability bounding set before giving up CAP_SETPCAP.
     for cap in 0..64 {
         let present = unsafe { libc::prctl(libc::PR_CAPBSET_READ, cap, 0, 0, 0) };
@@ -505,11 +368,11 @@ impl NativeMonitor {
     }
 }
 
-pub(super) fn native_processes() -> Result<Option<String>> {
+pub fn native_processes() -> Result<Option<String>> {
     Ok(process_running("adbd")?.then(|| "A running native adbd process was detected".into()))
 }
 
-pub(super) fn process_running(process: &str) -> Result<bool> {
+pub fn process_running(process: &str) -> Result<bool> {
     // Detect an adbd launched outside init as well. Vanishing /proc entries are
     // normal; unreadable process state is conservatively treated as unknown.
     for entry in fs::read_dir("/proc")? {

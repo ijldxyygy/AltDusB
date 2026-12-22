@@ -6,7 +6,7 @@ use crate::{
     protocol::{CHUNK, CNXN, Packet, VERSION},
     unix::{
         ipc::{self, Request},
-        ksu,
+        platform,
         transport::{self, Link},
         worker::Broker,
     },
@@ -63,7 +63,7 @@ impl Link for Usb {
 }
 
 pub fn worker() -> Result<()> {
-    ksu::child_setup()?;
+    platform::child_setup()?;
     let control = unsafe { OwnedFd::from_raw_fd(3) };
     let (hosts, mut fds) = ipc::receive::<Vec<Host>>(control.as_raw_fd())?;
     ensure!(
@@ -71,7 +71,7 @@ pub fn worker() -> Result<()> {
         "invalid USB bootstrap"
     );
     let banner = transport::device_banner();
-    ksu::restrict_network(false)?;
+    platform::restrict_network(false)?;
     let mut link = Usb {
         input: fds.remove(0).into(),
         output: fds.remove(0).into(),

@@ -1,7 +1,7 @@
 #!/system/bin/sh
 MODDIR=${0%/*}
 
-# KernelSU runs boot scripts in its standalone BusyBox shell. Keep the lock
+# Both KernelSU and Magisk run boot scripts in a standalone BusyBox shell. Keep the lock
 # outside the module directory so an upgrade cannot create a second watchdog.
 umask 077
 STATE=/data/adb/altdb

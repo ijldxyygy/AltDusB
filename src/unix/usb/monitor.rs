@@ -1,17 +1,17 @@
 use super::{Lifetime, configfs::Layout};
-use crate::unix::ksu;
+use crate::unix::platform;
 use anyhow::{Context, Result, bail, ensure};
 use std::{fs, path::Path};
 
 pub(super) fn native_idle() -> bool {
     matches!(
-        ksu::property("init.svc.adbd").as_deref(),
+        platform::property("init.svc.adbd").as_deref(),
         Ok("stopped" | "")
     )
 }
 pub(super) fn boot_open() -> Result<bool> {
     Ok(Lifetime::Boot
-        .check_boot(&ksu::property("sys.boot_completed")?)
+        .check_boot(&platform::property("sys.boot_completed")?)
         .is_ok())
 }
 
@@ -22,7 +22,7 @@ pub(super) fn controller() -> Result<String> {
         "vendor.usb.controller",
         "ro.boot.usbcontroller",
     ] {
-        let name = ksu::property(prop)?;
+        let name = platform::property(prop)?;
         if !name.is_empty()
             && !name.contains('/')
             && name != "."

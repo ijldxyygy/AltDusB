@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 pub const MIN_KSU: u32 = 32525;
+pub const MIN_MAGISK: u32 = 28000;
 pub const DATA_DIR: &str = "/data/adb/altdb";
 pub const MAX_HOSTS: usize = 32;
 pub const MAX_INTERFACES: usize = 32;

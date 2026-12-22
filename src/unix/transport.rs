@@ -106,7 +106,7 @@ pub fn device_banner() -> Vec<u8> {
     for name in ["ro.product.name", "ro.product.model", "ro.product.device"] {
         banner.push_str(name);
         banner.push('=');
-        banner.push_str(&super::ksu::property(name).unwrap_or_default());
+        banner.push_str(&super::platform::property(name).unwrap_or_default());
         banner.push(';');
     }
     banner.push_str(&format!("features={FEATURES};\0"));

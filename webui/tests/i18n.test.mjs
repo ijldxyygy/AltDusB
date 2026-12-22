@@ -59,7 +59,13 @@ test('dynamic values remain literal in either language', () => {
 });
 
 test('CLI-owned status messages stay English', () => {
-  for (const file of ['src/main.rs', 'src/unix/daemon.rs', 'src/unix/ksu.rs']) {
+  for (const file of [
+    'src/main.rs',
+    'src/unix/daemon.rs',
+    'src/unix/ksu.rs',
+    'src/unix/magisk.rs',
+    'src/unix/platform.rs',
+  ]) {
     const source = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /\p{Script=Han}/u, file);
   }

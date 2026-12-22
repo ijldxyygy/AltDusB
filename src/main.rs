@@ -1,7 +1,8 @@
 use altdb::config::{Control, DATA_DIR};
-use altdb::unix::{daemon, ksu, pty, services, worker};
+use altdb::unix::{daemon, ksu, magisk, platform, pty, services, worker};
 use anyhow::{Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde_json::json;
 use std::path::Path;
 
 fn main() {
@@ -50,48 +51,41 @@ fn run() -> Result<()> {
         "service" => services::run(),
         "pty" => pty::run(),
         "probe-ksu" => ksu::prevent_escalation(),
+        "probe-seccomp" => magisk::probe(),
         "probe-shell-su" => {
             ensure!(args.len() == 2, "probe mode required");
-            ksu::probe_shell_su(args[1] == "allow")
+            platform::probe_shell_su(args[1] == "allow")
         }
         "doctor" => {
             if args.get(1).map(String::as_str) == Some("--verify-su-isolation") {
                 ensure!(args.len() == 2, "unexpected doctor options");
-                ksu::check()?;
-                let result = ksu::verify_su_isolation();
+                let checked = platform::check()?;
+                let result = platform::verify_su_isolation();
                 println!(
                     "{}",
                     match &result {
-                        Ok(()) => serde_json::json!({
+                        Ok(()) => json!({
                             "ok": true,
+                            "platform": checked.name(),
                             "shell_authorized": true,
-                            "ksu_no_new_privs_blocks_su": true,
+                            "isolation": checked.isolation(),
+                            "isolation_blocks_su": true,
                         }),
-                        Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}),
+                        Err(e) => json!({"ok": false, "error": e.to_string()}),
                     }
                 );
                 return result;
             }
             ensure!(args.len() == 1, "unexpected doctor options");
-            let result = ksu::check();
-            match result {
-                Ok(info) => {
-                    println!(
-                        "{}",
-                        serde_json::json!({
-                            "ok": true,
-                            "kernelsu": info,
-                            "android_min": 30,
-                            "arch": "aarch64",
-                        })
-                    );
+            match platform::check() {
+                Ok(checked) => {
+                    let mut output = checked.doctor_json();
+                    output["ok"] = json!(true);
+                    println!("{output}");
                     Ok(())
                 }
                 Err(e) => {
-                    println!(
-                        "{}",
-                        serde_json::json!({"ok": false, "error": e.to_string()})
-                    );
+                    println!("{}", json!({"ok": false, "error": e.to_string()}));
                     bail!("environment check failed")
                 }
             }

@@ -270,7 +270,7 @@ impl Layout {
                 return Ok(true);
             }
         }
-        crate::unix::ksu::process_running("system_server")
+        crate::unix::platform::process_running("system_server")
     }
     fn unbind(&self) -> Result<()> {
         let path = self.base().join("UDC");

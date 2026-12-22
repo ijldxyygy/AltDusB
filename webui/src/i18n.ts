@@ -194,7 +194,8 @@ export const backendMessages: Record<string, string> = {
   'Pairing window expired': '配对窗口已到期',
   'Service started': '服务已启动',
   'Network worker communication failed': '网络进程通信失败',
-  'Network worker exited; check SELinux and KernelSU': '网络进程已退出，请检查 SELinux 与 KernelSU',
+  'Network worker exited; check SELinux and root solution':
+    '网络进程已退出，请检查 SELinux 与 root 环境',
   'Disabled in settings': '已在设置中停用',
   'Cannot read system debugging state; service paused: {error}':
     '无法读取系统调试状态，服务已暂停：{error}',

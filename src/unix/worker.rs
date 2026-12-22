@@ -1,7 +1,7 @@
 use super::{
     ipc::{self, Message, Request},
-    ksu,
     mdns::Mdns,
+    platform,
     socket::{Listener, Stream},
     transport,
 };
@@ -144,7 +144,7 @@ impl Drop for PairWindow {
 }
 
 pub fn run() -> Result<()> {
-    ksu::child_setup()?;
+    platform::child_setup()?;
     let fd = unsafe { OwnedFd::from_raw_fd(3) };
     let (boot, mut fds) = ipc::receive::<Message>(fd.as_raw_fd())?;
     let Message::Boot {
@@ -165,7 +165,7 @@ pub fn run() -> Result<()> {
     // Read Android properties before entering the network SELinux domain,
     // which deliberately has no access to the system property files.
     let banner = transport::device_banner();
-    ksu::restrict_network(test)?;
+    platform::restrict_network(test)?;
     let mdns_sockets: Vec<UdpSocket> = fds.drain(endpoints.len()..).map(Into::into).collect();
     let listeners: Vec<Listener> = fds
         .into_iter()

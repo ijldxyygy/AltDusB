@@ -1,4 +1,4 @@
-use super::{ipc, ksu};
+use super::{ipc, platform};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -149,7 +149,7 @@ fn allocate(request: Request) -> Result<Pty> {
     );
     // Open before dropping privileges; shell cannot open namespace handles.
     let namespace = File::open("/proc/self/ns/mnt")?.into();
-    ksu::restrict_service(request.root, request.test)?;
+    platform::restrict_service(request.root, request.test)?;
     // /dev/ptmx resolves pts in this namespace and retains its platform SELinux label.
     let mut terminal = open()?;
     terminal.namespace = Some(namespace);
@@ -157,7 +157,7 @@ fn allocate(request: Request) -> Result<Pty> {
 }
 
 pub fn run() -> Result<()> {
-    ksu::child_setup()?;
+    platform::child_setup()?;
     let bootstrap = unsafe { OwnedFd::from_raw_fd(3) };
     let (request, fds) = ipc::receive::<Request>(bootstrap.as_raw_fd())?;
     ensure!(fds.is_empty(), "PTY request must not include descriptors");

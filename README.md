@@ -1,32 +1,33 @@
 # altdb
 
-A standalone ADB daemon for KernelSU with TLS over TCP or guest-to-host `vsock`, plus optional USB rescue.
+A standalone ADB daemon for **KernelSU** and **Magisk** with TLS over TCP or guest-to-host `vsock`, plus optional USB rescue.
 
-Connect with the standard `adb` client and manage pairing, ports, interfaces, and permissions from the KernelSU WebUI. System `adbd` and its existing keys are left untouched.
+Connect with the standard `adb` client. On KernelSU, manage pairing, ports, interfaces, and permissions from the module WebUI; on Magisk, use the `altdb ctl` CLI (or the module **Action** button to toggle). System `adbd` and its existing keys are left untouched.
 
 ## Highlights
 
 - **TLS 1.3 for network transports**: TCP connections use 6-digit SPAKE2 pairing and per-host key authorization with no plaintext fallback. `vsock` authenticates the VM host (CID 2) directly via TLS without pairing.
-- **Privilege separation**: Network parsing runs in an unprivileged `altdb_net` worker (UID 2000, root escalation blocked via KernelSU), while each ADB service runs in its own isolated child process.
+- **Privilege separation**: Network parsing runs in an unprivileged `altdb_net` worker (UID 2000, capabilities cleared, `no_new_privs`); root escalation is blocked by `KSU_NO_NEW_PRIVS` on KernelSU, or by an enforcing SELinux `deny` plus a seccomp filter (no `execve`/`execveat`/`connect`/`socket(AF_UNIX)`) on Magisk. Each ADB service runs in its own isolated child process.
 - **Everyday ADB support**: Interactive and non-interactive shell, `push`/`pull` file sync, app install/uninstall, `logcat`, `reboot`, and `forward`/`reverse` port forwarding.
 - **Flexible networking**: Auto-binds active Wi-Fi IPv4 interfaces with mDNS discovery by default, or bind specific interfaces (Ethernet, VPN, cellular) with per-interface socket binding and ingress filtering.
-- **Clean lifecycle**: Starts early during `post-fs-data`, yields automatically whenever system debugging is enabled, supports KernelSU hot install, and preserves active sessions across framework-only soft restarts.
-- **Built-in WebUI**: Live status, one-tap copy commands, pairing code display, settings, host management, and diagnostics in English and Simplified Chinese.
+- **Clean lifecycle**: Starts early during `post-fs-data`, yields automatically whenever system debugging is enabled, supports KernelSU hot install and Magisk `service.sh` fallback, and preserves active sessions across framework-only soft restarts.
+- **Built-in WebUI (KernelSU)**: Live status, one-tap copy commands, pairing code display, settings, host management, and diagnostics in English and Simplified Chinese. Magisk has no built-in WebUI; the same controls are available through the CLI.
 
 ## Requirements
 
 - **Android 11+** (API 30+) on **ARM64** (`arm64-v8a`)
-- **KernelSU v3.2.5** (`32525`) or later
+- **KernelSU v3.2.5** (`32525`) or later, **or Magisk v28.0** (`28000`) or later
+  - A single ZIP installs on either manager; the installer selects the matching SELinux policy and root domain automatically.
 - A computer with standard **`adb`** installed:
   - **TCP**: reachable IPv4 network
   - **vsock**: VM environment with `AF_VSOCK` transport
 
 ## Quick Start (TCP)
 
-1. Install the module ZIP in KernelSU Manager. On KernelSU versions with hot install, altdb starts immediately; otherwise reboot as prompted.
+1. Install the module ZIP in KernelSU Manager or the Magisk app. On KernelSU versions with hot install, altdb starts immediately; otherwise reboot as prompted (Magisk also applies new modules on reboot).
 2. Disable system **USB debugging** and **Wireless debugging**.
-3. Open the module **WebUI** and select **Start pairing**.
-4. Run the commands shown in the WebUI on your computer and enter the 6-digit pairing code:
+3. Open the module **WebUI** and select **Start pairing** (KernelSU), or run `su -c '/data/adb/modules/altdb/bin/altdb ctl pair-start'` and read the code/endpoints from `su -c '/data/adb/modules/altdb/bin/altdb ctl status'` (Magisk).
+4. Run the commands on your computer and enter the 6-digit pairing code:
 
    ```sh
    adb pair <PHONE_IP>:<PAIRING_PORT>
@@ -37,12 +38,12 @@ Connect with the standard `adb` client and manage pairing, ports, interfaces, an
 
 ## Controls & Coexistence
 
-- **Enable / disable**: Toggle altdb using the WebUI master switch, the KernelSU module **Action** button, or `altdb ctl toggle`. Turning it off persists the state and disconnects active sessions.
+- **Enable / disable**: Toggle altdb using the WebUI master switch (KernelSU), the module **Action** button (both managers), or `altdb ctl toggle`. Turning it off persists the state and disconnects active sessions.
 - **System debugging coexistence**: Both TCP and `vsock` backends automatically pause while system USB or wireless debugging is enabled (or system `adbd` is running), closing listeners and sessions. Once debugging is turned off and `adbd` has stopped, altdb resumes automatically in `shell` mode.
 
 ## Settings
 
-All options are configured from the module WebUI:
+On KernelSU all options are configured from the module WebUI. On Magisk, use `altdb ctl --request` with a base64url-encoded JSON control payload (the same `Control` operations as the WebUI), for example to change `allow_adb_root`, `port_mode`, `interfaces`, `usb`, `backend`, or `mdns_enabled`.
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -58,9 +59,9 @@ All options are configured from the module WebUI:
 
 ### Permissions, Shell Environment & Upgrades
 
-- Sessions start with `shell` permissions by default; access to `su` follows KernelSU's grant for `shell`.
-- After `adb root`, new shells append `/data/adb/ksu/bin` to `PATH`. Interactive shells load `/data/adb/ksu/.ksurc` when present, matching KernelSU; non-interactive commands (`adb shell <cmd>`, `adb exec-out <cmd>`) do not. Running `adb unroot` restores the default environment for new shells.
-- Module updates preserve settings and paired computers (hot install restarts the daemon and disconnects active sessions without requiring re-pairing). Uninstalling removes altdb's own data directory (`/data/adb/altdb`).
+- Sessions start with `shell` permissions by default; access to `su` follows the active manager's grant for `shell`.
+- After `adb root`, new shells append `/data/adb/ksu/bin` (KernelSU, plus `/data/adb/ksu/.ksurc` for interactive shells) or `/data/adb/magisk` (Magisk) to `PATH`. Non-interactive commands (`adb shell <cmd>`, `adb exec-out <cmd>`) do not load rc files. Running `adb unroot` restores the default environment for new shells.
+- Module updates preserve settings and paired computers (KernelSU hot install restarts the daemon and disconnects active sessions without requiring re-pairing; Magisk updates take effect on reboot). Uninstalling removes altdb's own data directory (`/data/adb/altdb`).
 
 ## USB rescue
 
@@ -91,8 +92,14 @@ altdb ctl toggle       # Enable or disable altdb
 altdb ctl pair-start   # Open a 5-minute TCP pairing window
 altdb ctl pair-stop    # Close the active pairing window
 altdb ctl logs         # Show recent daemon events
-altdb doctor           # Check KernelSU version, UAPI, and escalation isolation
+altdb doctor           # Check root solution, version/UAPI, and escalation isolation
 ```
+
+## Magisk notes
+
+- At install time, `customize.sh` selects the SELinux rules for the active manager. On Magisk, `altdb_net` stays enforcing, is explicitly denied `unix_stream_socket connectto` on the `magisk` domain, and its seccomp filter blocks `execve`, `execveat`, `connect` and `socket(AF_UNIX, ...)`. This replaces KernelSU's `KSU_NO_NEW_PRIVS` protection for the network parser.
+- Magisk has no built-in module WebUI or hot-install hook: use `altdb ctl` for configuration and reboot after installing or updating. The module **Action** button is supported on both managers.
+- Keep `/cache` or `/metadata` intact on Magisk: custom sepolicy rules are persisted there for pre-init loading.
 
 ## Scope & Troubleshooting
 
