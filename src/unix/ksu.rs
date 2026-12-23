@@ -1,20 +1,23 @@
 //! KernelSU driver interface plus shared Android process/property utilities.
 //! Platform selection and privilege transitions live in `platform.rs`.
 
-use crate::config::MIN_KSU;
+use crate::config::{DATA_DIR, MIN_KSU};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 #[cfg(target_os = "android")]
 use std::ffi::CString;
 use std::{
     fs,
-    io::Read,
     mem,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    os::unix::process::CommandExt,
-    process::{Child, Command, Stdio},
     sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
     time::{Duration, Instant},
+};
+#[cfg(all(test, target_os = "linux"))]
+use std::{
+    io::Read,
+    os::unix::process::CommandExt,
+    process::{Child, Command, Stdio},
 };
 
 pub const ROOT_CONTEXT: &str = "u:r:ksu:s0";
@@ -399,17 +402,13 @@ pub fn process_running(process: &str) -> Result<bool> {
 }
 
 fn read_native_settings() -> Result<Option<String>> {
-    let child = Command::new("/system/bin/settings")
-        .args(["list", "global"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
-    let output = settings_output(child, Duration::from_secs(2))?;
-    native_settings_status(std::str::from_utf8(&output)?)
+    // Delegated to the watchdog: the daemon's own tree cannot complete binder
+    // transactions on vivo devices (see helper_request).
+    let output = helper_request("list", Duration::from_secs(15))?;
+    native_settings_status(&output)
 }
 
+#[cfg(all(test, target_os = "linux"))]
 fn settings_output(mut child: Child, timeout: Duration) -> Result<Vec<u8>> {
     let mut stdout = child.stdout.take().unwrap();
     let result = (|| -> Result<Vec<u8>> {
@@ -480,6 +479,86 @@ fn native_settings_status(text: &str) -> Result<Option<String>> {
     // Unset adb settings have Android's disabled default, provided the global
     // settings read itself succeeded. Empty/failed output is never accepted.
     Ok(None)
+}
+
+// Binder calls are executed by the module watchdog (module/watchdog.sh), which
+// runs in the magisk domain OUTSIDE the daemon's process tree. On some devices
+// (observed on vivo) every binder transaction from a process descended from
+// the daemon's domain fails with BR_FAILED_REPLY no matter which SELinux rules
+// are injected, so the daemon delegates all settings work over request files.
+fn helper_request(request: &str, timeout: Duration) -> Result<String> {
+    let dir = std::path::PathBuf::from(DATA_DIR);
+    let ack = dir.join("native.ack");
+    let req_tmp = dir.join("native.req.tmp");
+    let req = dir.join("native.req");
+    let _ = fs::remove_file(&ack);
+    fs::write(&req_tmp, request)?;
+    fs::rename(&req_tmp, &req)?; // atomic publish for the watchdog poller
+    let deadline = Instant::now() + timeout;
+    loop {
+        match fs::read_to_string(&ack) {
+            Ok(text) => {
+                let text = text.trim_end_matches('\n');
+                let (head, payload) = text.split_once('\n').unwrap_or((text, ""));
+                let _ = fs::remove_file(&ack);
+                ensure!(
+                    head == "ok",
+                    "settings helper failed: {}",
+                    payload.trim()
+                );
+                return Ok(payload.to_string());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "settings helper did not respond; is the module watchdog running?"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn set_adb_enabled(enable: bool) -> Result<()> {
+    helper_request(
+        &format!("put {}", if enable { "1" } else { "0" }),
+        Duration::from_secs(15),
+    )
+    .map(|_| ())
+}
+
+fn wait_adbd_stopped(timeout: Duration) -> Result<()> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if property("init.svc.adbd")? == "stopped" {
+            return Ok(());
+        }
+        ensure!(Instant::now() < deadline, "native adbd did not stop in time");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Switch the device's native USB debugging so the daemon yields to, or takes
+/// over from, the native adbd. The monitor loop picks the resulting property
+/// change up on its next pass; no restart is required.
+pub fn set_native_debug(action: crate::config::NativeDebugAction) -> Result<&'static str> {
+    use crate::config::NativeDebugAction;
+    match action {
+        NativeDebugAction::Off => {
+            set_adb_enabled(false)?;
+            Ok("Native debugging disabled; altdb takes over")
+        }
+        NativeDebugAction::On => {
+            set_adb_enabled(true)?;
+            Ok("Native debugging enabled; altdb yields")
+        }
+        NativeDebugAction::Restart => {
+            set_adb_enabled(false)?;
+            wait_adbd_stopped(Duration::from_secs(6))?;
+            set_adb_enabled(true)?;
+            Ok("Native debugging restarted")
+        }
+    }
 }
 
 pub fn child_setup() -> Result<()> {

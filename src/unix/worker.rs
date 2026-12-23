@@ -144,7 +144,11 @@ impl Drop for PairWindow {
 }
 
 pub fn run() -> Result<()> {
+    // Startup progress markers go to stderr (redirected to worker.log by the
+    // supervisor) so a silent death between exec and Ready is diagnosable.
+    eprintln!("[worker] entered run()");
     platform::child_setup()?;
+    eprintln!("[worker] child_setup ok");
     let fd = unsafe { OwnedFd::from_raw_fd(3) };
     let (boot, mut fds) = ipc::receive::<Message>(fd.as_raw_fd())?;
     let Message::Boot {
@@ -158,6 +162,12 @@ pub fn run() -> Result<()> {
     else {
         bail!("worker bootstrap required")
     };
+    eprintln!(
+        "[worker] boot received: {} endpoints, {} mdns, {} fds",
+        endpoints.len(),
+        mdns.len(),
+        fds.len()
+    );
     ensure!(
         fds.len() == endpoints.len() + mdns.len(),
         "listener descriptor mismatch"
@@ -165,12 +175,15 @@ pub fn run() -> Result<()> {
     // Read Android properties before entering the network SELinux domain,
     // which deliberately has no access to the system property files.
     let banner = transport::device_banner();
+    eprintln!("[worker] banner ok");
     platform::restrict_network(test)?;
+    eprintln!("[worker] restrict_network ok");
     let mdns_sockets: Vec<UdpSocket> = fds.drain(endpoints.len()..).map(Into::into).collect();
     let listeners: Vec<Listener> = fds
         .into_iter()
         .map(|fd| Listener::new(fd, backend))
         .collect::<Result<_>>()?;
+    eprintln!("[worker] listeners ok");
     let mut publisher = Mdns::new(
         mdns_sockets,
         mdns,
@@ -183,6 +196,7 @@ pub fn run() -> Result<()> {
     let mut next = 1u64;
     let mut pair: Option<PairWindow> = None;
     ipc::send(broker.0.fd.as_raw_fd(), &Message::Ready, &[])?;
+    eprintln!("[worker] ready sent");
     loop {
         let mut pfd = libc::pollfd {
             fd: broker.0.fd.as_raw_fd(),
@@ -222,8 +236,17 @@ pub fn run() -> Result<()> {
                     epoch,
                     code,
                     endpoints,
+                    mdns,
                 } => {
-                    ensure!(fds.len() == endpoints.len(), "pairing listener mismatch");
+                    let (mut fds, endpoints) = (fds, endpoints);
+                    ensure!(
+                        fds.len() == endpoints.len() + mdns.len(),
+                        "pairing listener mismatch"
+                    );
+                    if !mdns.is_empty() {
+                        let sockets = fds.drain(endpoints.len()..).map(Into::into).collect();
+                        publisher.adopt(sockets, mdns.clone());
+                    }
                     publisher.pairing(endpoints.first().and_then(|e| e.tcp()).map(|e| e.port));
                     pair = Some(PairWindow {
                         epoch,
@@ -237,14 +260,14 @@ pub fn run() -> Result<()> {
                 }
                 Message::PairStop => {
                     pair = None;
-                    publisher.pairing(None);
+                    publisher.retract();
                 }
                 Message::PairCommitted => {
                     if let Some(w) = &mut pair {
                         w.listeners.clear();
                         w.code.clear();
                     }
-                    publisher.pairing(None);
+                    publisher.retract();
                 }
                 Message::Shutdown => break,
                 _ => bail!("unexpected supervisor message"),

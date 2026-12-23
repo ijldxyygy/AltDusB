@@ -1,4 +1,4 @@
-use altdb::config::{Control, DATA_DIR};
+use altdb::config::{Control, DATA_DIR, NativeDebugAction};
 use altdb::unix::{daemon, ksu, magisk, platform, pty, services, worker};
 use anyhow::{Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -105,6 +105,16 @@ fn run() -> Result<()> {
                     "pair-start" => Control::PairStart,
                     "pair-stop" => Control::PairStop,
                     "toggle" => Control::Toggle,
+                    "rotate" => Control::ResetIdentity,
+                    "native-off" => Control::NativeDebug {
+                        action: NativeDebugAction::Off,
+                    },
+                    "native-on" => Control::NativeDebug {
+                        action: NativeDebugAction::On,
+                    },
+                    "native-restart" => Control::NativeDebug {
+                        action: NativeDebugAction::Restart,
+                    },
                     "stop" => Control::Stop,
                     _ => bail!("unsupported control operation"),
                 }

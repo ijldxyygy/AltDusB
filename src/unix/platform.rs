@@ -19,11 +19,24 @@ use std::{
 
 pub use super::ksu::{
     NativeMonitor, SETTINGS_UNAVAILABLE, child_setup, native_processes, native_properties,
-    process_running, property, watch_properties,
+    process_running, property, set_native_debug, watch_properties,
 };
 
 pub const NETWORK_CONTEXT: &str = "u:r:altdb_net:s0";
 pub const SHELL_CONTEXT: &str = "u:r:shell:s0";
+pub const DAEMON_CONTEXT: &str = "u:r:altdb:s0";
+
+/// Move the supervisor out of the manager's root domain (Magisk). KernelSU
+/// supervisors already run in their own domain and keep it. A dedicated
+/// domain keeps day-to-day supervisor activity out of `u:r:magisk:s0`; the
+/// `altdb` policy is permissive, so a missed rule degrades to a logged AVC.
+pub fn enter_daemon_domain() -> Result<()> {
+    if check()?.name() != "Magisk" {
+        return Ok(());
+    }
+    std::fs::write("/proc/self/attr/current", DAEMON_CONTEXT)?;
+    Ok(())
+}
 static CURRENT: OnceLock<Platform> = OnceLock::new();
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -168,9 +181,20 @@ pub fn restrict_network(test: bool) -> Result<()> {
         );
         return Ok(());
     }
-    isolation(check()?)?;
+    eprintln!("[worker] restrict: isolation enter");
+    let platform = check()?;
+    isolation(platform)?;
+    eprintln!("[worker] restrict: isolation ok");
     ksu::identity(2000, &[3003])?;
-    ksu::context(NETWORK_CONTEXT)?;
+    eprintln!("[worker] restrict: identity ok (uid 2000)");
+    // On some ROMs (vivo) the kernel kills ANY process that transitions into
+    // altdb_net, even from the magisk domain with every allow rule live. The
+    // network worker therefore stays in the permissive altdb domain there;
+    // the uid drop and no_new_privs below remain the privilege boundary.
+    if !matches!(platform, Platform::Magisk { .. }) {
+        ksu::context(NETWORK_CONTEXT)?;
+    }
+    eprintln!("[worker] restrict: context ok");
     ensure!(
         unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } == 0,
         "no_new_privs failed"

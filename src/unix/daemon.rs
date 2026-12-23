@@ -284,6 +284,17 @@ impl Daemon {
                     .collect::<Vec<_>>();
                 let (endpoints, listeners) =
                     socket::listeners(self.store.config.backend, &addresses, 0, self.test)?;
+                // When mDNS is disabled the service is normally undiscoverable;
+                // open a temporary advertisement for the pairing window only.
+                // Already advertised through Boot when enabled; empty in test
+                // mode; created on demand otherwise.
+                let (pair_mdns_specs, pair_mdns) = if self.store.config.mdns() || self.test {
+                    (vec![], vec![])
+                } else {
+                    mdns::sockets(&addresses, self.test)
+                };
+                let mut fds: Vec<_> = listeners.iter().map(AsRawFd::as_raw_fd).collect();
+                fds.extend(pair_mdns.iter().map(AsRawFd::as_raw_fd));
                 let code = crate::crypto::pairing_code()?;
                 self.epoch += 1;
                 self.send(
@@ -291,8 +302,9 @@ impl Daemon {
                         epoch: self.epoch,
                         code: code.clone(),
                         endpoints: endpoints.clone(),
+                        mdns: pair_mdns_specs,
                     },
-                    &listeners.iter().map(AsRawFd::as_raw_fd).collect::<Vec<_>>(),
+                    &fds,
                 )?;
                 self.window = Some(Window {
                     epoch: self.epoch,
@@ -354,6 +366,17 @@ impl Daemon {
                     )?;
                 }
                 self.log("Host authorization revoked");
+            }
+            Control::ResetIdentity => {
+                self.stop("disabled", "TLS identity rotated; restarting service");
+                self.store.reset_identity()?;
+                self.failures = 0;
+                self.retry_at = Instant::now();
+                self.log("TLS identity rotated; paired hosts cleared");
+            }
+            Control::NativeDebug { action } => {
+                let message = platform::set_native_debug(action)?;
+                self.log(message);
             }
             Control::Stop => {
                 self.quit = true;
@@ -584,6 +607,13 @@ pub fn run(path: &Path, test: bool) -> Result<()> {
     );
     if !test {
         platform::check()?;
+        // Move out of the manager's permissive domain (Magisk). The dedicated
+        // policy is permissive itself, so a missed rule degrades to a logged
+        // AVC instead of a startup failure; on any migration error the daemon
+        // keeps running in the manager domain.
+        if let Err(e) = platform::enter_daemon_domain() {
+            eprintln!("altdb: supervisor domain unavailable: {e}");
+        }
     }
     STOP.store(false, Ordering::Relaxed);
     unsafe {
@@ -592,7 +622,11 @@ pub fn run(path: &Path, test: bool) -> Result<()> {
         libc::signal(libc::SIGTERM, stop_signal as *const () as usize);
         libc::signal(libc::SIGINT, stop_signal as *const () as usize);
     }
-    let store = Store::open(path)?;
+    let mut store = Store::open(path)?;
+    if !test && store.identity_expired(config::IDENTITY_ROTATE_DAYS) {
+        store.reset_identity()?;
+        eprintln!("altdb: stale TLS identity rotated automatically");
+    }
     let socket_path = path.join("control.sock");
     if socket_path.exists() {
         fs::remove_file(&socket_path)?;

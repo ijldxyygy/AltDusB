@@ -1145,3 +1145,10 @@ label.setting-row {
     transition-duration: 0.01ms !important;
   }
 }
+
+.setting-hint {
+  font-size: 0.78rem;
+  opacity: 0.65;
+  margin-top: 0.25rem;
+  max-width: 34ch;
+}

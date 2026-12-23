@@ -29,3 +29,85 @@ allow altdb_net system_lib_file file { read open getattr map }
 allow altdb_net null_device chr_file { read write getattr }
 allow altdb_net random_device chr_file { read open getattr }
 allow shell magisk unix_stream_socket { setopt ioctl shutdown }
+
+# ---------------------------------------------------------------------------
+# Independent supervisor domain. The supervisor leaves u:r:magisk:s0 via
+# dyntransition at startup; workers keep transitioning to altdb_net as before.
+# The domain is permissive ON PURPOSE: any permission missed below degrades
+# to a logged AVC instead of a daemon startup failure.
+type altdb { domain }
+permissive altdb
+allow magisk altdb process dyntransition
+allow magisk altdb fd use
+allow altdb altdb process { fork sigchld transition setpgid getpgid }
+allow altdb altdb fd use
+allow altdb altdb_net process dyntransition
+allow altdb altdb_net fd use
+allow altdb shell fd use
+# /proc/self/exe is a symlink labelled with the process' own domain; std's
+# current_exe() readlinks it on every worker spawn.
+allow altdb altdb lnk_file { read getattr }
+allow altdb proc lnk_file { read getattr }
+allow altdb proc file { read write open getattr }
+# State, logs, locks and the control socket live under /data/adb.
+allow altdb adb_data_file dir { search read write open getattr add_name remove_name setattr rmdir }
+allow altdb adb_data_file file { read write open create getattr setattr unlink append lock map rename link execute execute_no_trans }
+allow altdb adb_data_file sock_file { create setattr unlink getattr read write open }
+# Module binary execution and version probing of the manager itself.
+allow altdb magisk_file dir { search getattr open read }
+allow altdb magisk_file file { read open getattr map execute execute_no_trans }
+allow altdb system_file file { read open getattr map execute execute_no_trans }
+# Control socket, listener creation and mDNS on-demand sockets.
+allow altdb altdb unix_stream_socket { create bind listen accept read write getattr getopt setopt ioctl shutdown connectto lock }
+allow altdb altdb tcp_socket { create bind listen accept read write getattr getopt setopt ioctl shutdown lock }
+allow altdb altdb udp_socket { create bind read write getattr getopt setopt ioctl sendto recvfrom shutdown }
+# Rust std's fork+exec creates a CLOEXEC pipe per spawn (fifo_file).
+allow altdb altdb fifo_file { create read write getattr setattr unlink lock append open }
+allow altdb altdb netlink_route_socket { create bind read write getattr getopt setopt nlmsg_read nlmsg_readpriv }
+allow altdb node tcp_socket node_bind
+allow altdb port_type tcp_socket name_bind
+allow altdb port_type udp_socket name_bind
+allow altdb netif netif { egress ingress }
+# Wi-Fi classification reads /sys/class/net/* (sysfs_net labels) and the
+# native-adbd monitor reads properties and /proc.
+allow altdb sysfs dir { search read open getattr }
+allow altdb sysfs file { read open getattr }
+allow altdb sysfs_net dir { search read open getattr }
+allow altdb sysfs_net file { read open getattr }
+allow altdb property_type file { read getattr map open }
+allow altdb null_device chr_file { read write open getattr }
+allow altdb random_device chr_file { read open getattr }
+# Sockets and fds the supervisor passes to the enforcing altdb_net worker are
+# labelled with the supervisor's own domain; the worker needs use rights.
+allow altdb_net altdb fd use
+allow altdb_net altdb tcp_socket { read write getattr getopt setopt ioctl accept listen shutdown }
+allow altdb_net altdb unix_stream_socket { read write getattr getopt setopt ioctl shutdown }
+allow altdb_net altdb udp_socket { read write getattr getopt setopt ioctl sendto recvfrom }
+
+# Binder and service lookups. servicemanager resolves service finds in
+# userspace, where per-domain permissive mode does NOT apply; the reply
+# direction (servicemanager -> altdb) runs in the enforcing servicemanager
+# domain and MUST be allowed, or every binder call fails with
+# BR_FAILED_REPLY and no audible AVC. Magisk's rule parser drops multi-perm
+# `{ }` sets for the binder class silently, so each permission is written
+# out explicitly.
+allow altdb servicemanager binder call
+allow altdb servicemanager binder transfer
+allow servicemanager altdb binder transfer
+allow servicemanager altdb binder call
+allow altdb system_server binder call
+allow altdb system_server binder transfer
+allow system_server altdb binder transfer
+allow system_server altdb binder call
+# `settings put/list` (native debugging switch and monitor) needs the
+# settings service and the activity service for framework queries.
+allow altdb settings_service service_manager find
+allow altdb activity_service service_manager find
+
+# The native-adbd monitor enumerates /proc and reads every process' comm;
+# those files carry the owning process' domain label, so the read must be
+# wildcarded (magiskpolicy rejects the `domain` attribute as a target but
+# accepts `*`, which it normalizes to the domain attribute).
+allow altdb * dir { search open read getattr }
+allow altdb * file { open read getattr }
+allow altdb altdb capability sys_ptrace

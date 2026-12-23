@@ -45,6 +45,10 @@ pub enum Message {
         epoch: u64,
         code: String,
         endpoints: Vec<Endpoint>,
+        /// mDNS sockets to adopt for the pairing window when the service is
+        /// not permanently advertised (mdns disabled). Passed after the
+        /// pairing listeners.
+        mdns: Vec<network::Endpoint>,
     },
     PairStop,
     PairCommitted,
@@ -200,6 +204,17 @@ pub fn spawn(mode: &str, fd: RawFd) -> Result<Child> {
         .stderr(Stdio::null());
     if matches!(mode, "service" | "usb-managed") {
         environment::inherit_android_runtime(&mut cmd);
+    }
+    if mode == "worker" {
+        // Startup errors (descriptor bootstrap, SELinux domain switch) were
+        // invisible with a null stderr; keep an append-only diagnostics log.
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(format!("{}/worker.log", crate::config::DATA_DIR))
+        {
+            cmd.stderr(Stdio::from(file));
+        }
     }
     #[cfg(not(target_os = "android"))]
     cmd.stderr(Stdio::inherit());

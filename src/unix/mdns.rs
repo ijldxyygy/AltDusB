@@ -204,6 +204,24 @@ impl Mdns {
         self.announce(120);
     }
 
+    /// Take over additional sockets (and their advertised endpoints) created
+    /// on demand, e.g. the pairing window when mDNS is disabled by default.
+    pub fn adopt(&mut self, sockets: Vec<UdpSocket>, specs: Vec<Endpoint>) {
+        self.sockets.extend(sockets);
+        self.specs.extend(specs);
+    }
+
+    /// Withdraw the advertisement and release the sockets, leaving the
+    /// service undiscoverable until the next pairing window.
+    pub fn retract(&mut self) {
+        if !self.sockets.is_empty() {
+            self.announce(0);
+        }
+        self.sockets.clear();
+        self.specs.clear();
+        self.pair = None;
+    }
+
     pub fn tick(&mut self) {
         if self.last.elapsed() >= Duration::from_secs(60) {
             self.announce(120);

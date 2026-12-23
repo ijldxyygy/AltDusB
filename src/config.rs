@@ -10,6 +10,9 @@ pub const MAX_INTERFACES: usize = 32;
 pub const MAX_TRANSPORTS: usize = 8;
 pub const MAX_STREAMS: usize = 64;
 pub const PAIR_SECONDS: u64 = 300;
+/// TLS identities older than this are regenerated on daemon start. 0 disables
+/// automatic rotation.
+pub const IDENTITY_ROTATE_DAYS: u64 = 30;
 pub const MAX_PAIR_FAILURES: u32 = 10;
 
 pub fn valid_interface_name(name: &str) -> bool {
@@ -64,7 +67,9 @@ pub struct Config {
 }
 
 fn default_mdns_enabled() -> bool {
-    true
+    // mDNS advertising is off by default: the service only becomes discoverable
+    // while a pairing window is open (see PairStart handling in the daemon).
+    false
 }
 
 impl Default for Config {
@@ -75,7 +80,7 @@ impl Default for Config {
             usb: UsbMode::Off,
             port_mode: PortMode::Random,
             fixed_port: 5555,
-            mdns_enabled: true,
+            mdns_enabled: false,
             interfaces: vec![],
             private_pts: false,
             allow_adb_root: false,
@@ -140,6 +145,14 @@ pub struct Host {
     pub last_connected: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeDebugAction {
+    Off,
+    On,
+    Restart,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Control {
@@ -149,6 +162,8 @@ pub enum Control {
     PairStart,
     PairStop,
     Revoke { fingerprint: String },
+    ResetIdentity,
+    NativeDebug { action: NativeDebugAction },
     Logs,
     Stop,
 }
@@ -166,12 +181,13 @@ mod tests {
         assert!(serde_json::from_str::<Config>(r#"{"enabled":true}"#).is_err());
     }
     #[test]
-    fn legacy_config_enables_mdns() {
+    fn legacy_config_disables_mdns() {
         let c: Config = serde_json::from_str(
             r#"{"enabled":true,"port_mode":"random","fixed_port":5555,"allow_adb_root":false}"#,
         )
         .unwrap();
         assert_eq!(c, Config::default());
+        assert!(!c.mdns_enabled);
     }
     #[test]
     fn usb_modes_do_not_restart_network() {

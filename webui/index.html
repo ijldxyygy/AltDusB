@@ -311,6 +311,49 @@
                 <input id="mdns-enabled" class="switch" type="checkbox" role="switch" checked />
               </label>
 
+              <div class="setting-row">
+                <div>
+                  <strong data-i18n="rotate_identity">Rotate TLS identity</strong>
+                  <div class="setting-hint" data-i18n="rotate_identity_hint">
+                    Regenerates the certificate and GUID; all paired computers must pair again.
+                  </div>
+                </div>
+                <button id="rotate-identity" class="btn-ghost" type="button"
+                  data-i18n="rotate_identity">Rotate TLS identity</button>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <strong data-i18n="native_debug">Native debugging</strong>
+                  <div class="setting-hint" data-i18n="native_debug_hint">
+                    Switches the device's native USB debugging; altdb yields or takes over
+                    automatically. Wired adb connections drop briefly.
+                  </div>
+                </div>
+                <div
+                  id="native-debug-group"
+                  class="segmented"
+                  role="group"
+                  aria-label="Native debugging"
+                  data-i18n-aria-label="native_debug"
+                >
+                  <button type="button" data-native="off" aria-pressed="false" data-i18n="native_off">
+                    Off
+                  </button>
+                  <button type="button" data-native="on" aria-pressed="false" data-i18n="native_on">
+                    On
+                  </button>
+                  <button
+                    type="button"
+                    data-native="restart"
+                    aria-pressed="false"
+                    data-i18n="native_restart"
+                  >
+                    Restart
+                  </button>
+                </div>
+              </div>
+
               <div class="interfaces-block">
                 <div class="interfaces-head">
                   <div class="interfaces-head-left">

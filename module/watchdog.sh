@@ -27,6 +27,43 @@ check_stop() {
     stopping
   fi
 }
+
+# The daemon's SELinux domain (and any process tree descended from it) cannot
+# complete binder transactions on some devices (vivo): every settings/am call
+# fails with BR_FAILED_REPLY regardless of injected policy rules. The watchdog
+# runs in the magisk domain, so it executes binder-backed settings commands on
+# request. Protocol: native.req ("put 0"|"put 1"|"list") -> native.ack
+# ("ok\n<payload>" or "ERR\n<message>"), published with mv for atomicity.
+do_native_req() {
+  [ -f "$STATE/native.req" ] || return 0
+  REQ=$(cat "$STATE/native.req" 2>/dev/null)
+  rm -f "$STATE/native.req"
+  case "$REQ" in
+    "put 0"|"put 1")
+      ERR=$(/system/bin/settings put global adb_enabled "${REQ#put }" 2>&1)
+      if [ $? -eq 0 ]; then
+        echo ok > "$STATE/native.ack.tmp" && mv "$STATE/native.ack.tmp" "$STATE/native.ack"
+      else
+        printf 'ERR\n%s\n' "${ERR:-settings put failed}" > "$STATE/native.ack.tmp" &&
+          mv "$STATE/native.ack.tmp" "$STATE/native.ack"
+      fi
+      ;;
+    list)
+      OUT=$(/system/bin/settings list global 2>&1)
+      if [ $? -eq 0 ]; then
+        printf 'ok\n%s\n' "$OUT" > "$STATE/native.ack.tmp" &&
+          mv "$STATE/native.ack.tmp" "$STATE/native.ack"
+      else
+        printf 'ERR\n%s\n' "${OUT:-settings list failed}" > "$STATE/native.ack.tmp" &&
+          mv "$STATE/native.ack.tmp" "$STATE/native.ack"
+      fi
+      ;;
+    *)
+      rm -f "$STATE/native.ack"
+      ;;
+  esac
+}
+
 DELAY=1
 while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
   check_stop
@@ -35,6 +72,7 @@ while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
   PID=$!
   while kill -0 "$PID" 2>/dev/null; do
     check_stop
+    do_native_req
     sleep 1
   done
   wait "$PID"
@@ -45,6 +83,7 @@ while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
     0|73) exit 0 ;;
   esac
   NOW=$(date +%s)
+  do_native_req
   [ $((NOW - START)) -ge 60 ] && DELAY=1
   REMAINING=$DELAY
   while [ "$REMAINING" -gt 0 ]; do

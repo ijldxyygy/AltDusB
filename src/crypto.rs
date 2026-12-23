@@ -109,6 +109,10 @@ pub struct Identity {
     pub key: String,
     pub certificate: String,
     pub guid: String,
+    /// Unix seconds at generation time. Absent in identities created before
+    /// rotation tracking existed; such identities never auto-rotate.
+    #[serde(default)]
+    pub generated_at: Option<u64>,
 }
 
 impl Drop for Identity {
@@ -142,6 +146,7 @@ impl Identity {
             key: String::from_utf8(k)?,
             certificate: String::from_utf8(c)?,
             guid: format!("altdb-{}", hex(&random::<16>()?)),
+            generated_at: Some(crate::unix::now()),
         })
     }
 }

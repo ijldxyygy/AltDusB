@@ -192,6 +192,25 @@ impl Store {
         })
     }
 
+    /// Regenerate the TLS identity and clear every paired host. Used by manual
+    /// rotation from the WebUI and by automatic rotation of stale identities.
+    pub fn reset_identity(&mut self) -> Result<()> {
+        self.identity = Identity::generate()?;
+        atomic(&self.path.join("identity.json"), &self.identity)?;
+        self.hosts.clear();
+        atomic(&self.path.join("hosts.json"), &self.hosts)?;
+        Ok(())
+    }
+
+    /// True when the identity is older than `days`. Identities without a
+    /// generation timestamp (pre-rotation format) are never auto-rotated.
+    pub fn identity_expired(&self, days: u64) -> bool {
+        match self.identity.generated_at {
+            Some(at) if days > 0 => super::now().saturating_sub(at) > days * 86_400,
+            _ => false,
+        }
+    }
+
     pub fn configure(&mut self, mut config: Config) -> Result<()> {
         config.validate()?;
         config.normalize();

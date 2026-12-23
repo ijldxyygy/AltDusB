@@ -684,6 +684,15 @@ function render(status: Status) {
   pairToggle.className = status.pairing ? 'btn-danger-outline btn-full' : 'btn-primary btn-full';
   pairToggle.disabled = busy || unavailable || status.state !== 'running';
 
+  // The device's own debugging state: paused_native means native debugging is
+  // enabled (altdb yields), anything else means altdb owns the port.
+  const nativeOn = status.state === 'paused_native';
+  document.querySelectorAll<HTMLButtonElement>('#native-debug-group button').forEach((btn) => {
+    const value = btn.dataset.native;
+    btn.setAttribute('aria-pressed', String(value === (nativeOn ? 'on' : 'off')));
+    btn.disabled = busy || unavailable;
+  });
+
   if (!initialized) {
     populate(status.config);
     initialized = true;
@@ -888,11 +897,42 @@ get('mdns-enabled').addEventListener('change', updateFormState);
 get('allow-adb-root').addEventListener('change', updateFormState);
 get('private-pts').addEventListener('change', updateFormState);
 
+// Two-tap confirmation guard for identity rotation: the first tap asks,
+// the second tap within four seconds performs it.
+let rotateArmed = 0;
+get('rotate-identity').addEventListener('click', () => {
+  const button = get<HTMLButtonElement>('rotate-identity');
+  if (Date.now() > rotateArmed) {
+    rotateArmed = Date.now() + 4000;
+    button.textContent = t('rotate_identity_confirm');
+    window.setTimeout(() => {
+      if (Date.now() > rotateArmed) {
+        button.textContent = t('rotate_identity');
+      }
+    }, 4200);
+    return;
+  }
+  rotateArmed = 0;
+  button.textContent = t('rotate_identity');
+  void action({ op: 'rotate' }, 'identity_rotated', true);
+});
+
 get('interfaces-reset').addEventListener('click', () => {
   interfacesTouched = true;
   selectedInterfaces = new Set();
   if (current) renderInterfaces(current);
   updateFormState();
+});
+
+document.querySelectorAll<HTMLButtonElement>('#native-debug-group button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const value = btn.dataset.native;
+    if (value !== 'off' && value !== 'on' && value !== 'restart') return;
+    void action(
+      { op: 'native_debug', action: value },
+      value === 'off' ? 'native_disabled' : value === 'on' ? 'native_enabled' : 'native_restarted',
+    );
+  });
 });
 
 get('discard').addEventListener('click', () => {
