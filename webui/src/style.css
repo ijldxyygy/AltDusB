@@ -830,6 +830,21 @@ label.setting-row {
   color: var(--danger);
 }
 
+/* Custom mDNS name: text input with an inline restore button */
+.mdns-name-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.name-input {
+  width: 150px;
+  text-align: left;
+  font-family: var(--font-sans, inherit);
+  font-weight: 500;
+}
+
 /* Interfaces */
 .interfaces-block {
   padding: 12px 0;

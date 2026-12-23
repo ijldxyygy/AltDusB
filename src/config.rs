@@ -59,6 +59,9 @@ pub struct Config {
     pub fixed_port: u16,
     #[serde(default = "default_mdns_enabled")]
     pub mdns_enabled: bool,
+    /// Custom mDNS discovery label; None keeps the default `altdb-<guid>` name.
+    #[serde(default)]
+    pub mdns_name: Option<String>,
     #[serde(default)]
     pub interfaces: Vec<String>,
     #[serde(default)]
@@ -72,6 +75,33 @@ fn default_mdns_enabled() -> bool {
     false
 }
 
+/// Sanitize a custom mDNS label. Dots are stripped so the name can never
+/// inject extra DNS labels or impersonate another record type; control
+/// characters are removed and DNS's 63-byte label cap is enforced on UTF-8
+/// character boundaries.
+fn sanitize_mdns_name(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let cleaned = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .replace('.', " ");
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut end = trimmed.len().min(63);
+    while !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = trimmed[..end].trim();
+    if cut.is_empty() {
+        None
+    } else {
+        Some(cut.to_owned())
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -81,6 +111,7 @@ impl Default for Config {
             port_mode: PortMode::Random,
             fixed_port: 5555,
             mdns_enabled: false,
+            mdns_name: None,
             interfaces: vec![],
             private_pts: false,
             allow_adb_root: false,
@@ -94,6 +125,7 @@ impl Config {
     }
 
     pub fn normalize(&mut self) {
+        self.mdns_name = sanitize_mdns_name(self.mdns_name.as_deref());
         self.interfaces.sort();
         self.interfaces.dedup();
     }
@@ -107,6 +139,7 @@ impl Config {
             || self.enabled != previous.enabled
             || self.port() != previous.port()
             || self.mdns() != previous.mdns()
+            || self.mdns_name != previous.mdns_name
             || (self.backend == Backend::Tcp && self.interface_set() != previous.interface_set())
     }
 
@@ -188,6 +221,32 @@ mod tests {
         .unwrap();
         assert_eq!(c, Config::default());
         assert!(!c.mdns_enabled);
+    }
+    #[test]
+    fn mdns_name_sanitized_in_normalize() {
+        let mut c = Config {
+            mdns_name: Some("  my.phone  ".into()),
+            ..Default::default()
+        };
+        c.normalize();
+        assert_eq!(c.mdns_name.as_deref(), Some("my phone"));
+        c.mdns_name = Some("de.vi.ce".into());
+        c.normalize();
+        assert_eq!(c.mdns_name.as_deref(), Some("de vi ce"));
+        c.mdns_name = Some("\u{7}x\u{1f}".into());
+        c.normalize();
+        assert_eq!(c.mdns_name.as_deref(), Some("x"));
+        c.mdns_name = Some("   ".into());
+        c.normalize();
+        assert_eq!(c.mdns_name, None);
+        c.mdns_name = Some("中文名".into());
+        c.normalize();
+        assert_eq!(c.mdns_name.as_deref(), Some("中文名"));
+        let long = "a".repeat(80);
+        c.mdns_name = Some(long.clone());
+        c.normalize();
+        assert_eq!(c.mdns_name.as_deref().map(str::len), Some(63));
+        assert!(long.starts_with(c.mdns_name.as_deref().unwrap()));
     }
     #[test]
     fn usb_modes_do_not_restart_network() {

@@ -156,6 +156,7 @@ pub fn run() -> Result<()> {
         mut hosts,
         endpoints,
         mdns,
+        mdns_name,
         backend,
         test,
     } = boot
@@ -184,11 +185,15 @@ pub fn run() -> Result<()> {
         .map(|fd| Listener::new(fd, backend))
         .collect::<Result<_>>()?;
     eprintln!("[worker] listeners ok");
+    // The advertised discovery label: a custom name when configured, the
+    // identity GUID otherwise. The GUID itself is unchanged — pairing and
+    // host bookkeeping still use it, only the mDNS broadcast is relabelled.
+    let advertised = mdns_name.unwrap_or_else(|| identity.guid.clone());
     let mut publisher = Mdns::new(
         mdns_sockets,
         mdns,
         endpoints.iter().filter_map(|e| e.tcp().cloned()).collect(),
-        identity.guid.clone(),
+        advertised,
     );
     let identity = Arc::new(identity);
     let broker = Broker::new(fd);

@@ -26,6 +26,7 @@ pub enum Message {
         hosts: Vec<Host>,
         endpoints: Vec<Endpoint>,
         mdns: Vec<network::Endpoint>,
+        mdns_name: Option<String>,
         backend: Backend,
         test: bool,
     },

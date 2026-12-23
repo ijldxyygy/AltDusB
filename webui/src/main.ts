@@ -23,6 +23,7 @@ type Config = {
   port_mode: 'random' | 'fixed';
   fixed_port: number;
   mdns_enabled: boolean;
+  mdns_name?: string | null;
   interfaces: string[];
   private_pts: boolean;
   allow_adb_root: boolean;
@@ -253,6 +254,8 @@ function isDirty(): boolean {
     if (port !== saved.fixed_port) return true;
   }
   if (get<HTMLInputElement>('mdns-enabled').checked !== saved.mdns_enabled) return true;
+  if ((get<HTMLInputElement>('mdns-name').value.trim() || null) !== (saved.mdns_name ?? null))
+    return true;
   if (!equalArrays(currentDraftInterfaces(), sortedUnique(saved.interfaces ?? []))) return true;
   if (get<HTMLInputElement>('allow-adb-root').checked !== saved.allow_adb_root) return true;
   if (get<HTMLInputElement>('private-pts').checked !== saved.private_pts) return true;
@@ -293,6 +296,7 @@ function populate(config: Config) {
   draftPortMode = config.port_mode;
   get<HTMLInputElement>('fixed-port').value = String(config.fixed_port);
   get<HTMLInputElement>('mdns-enabled').checked = config.mdns_enabled;
+  get<HTMLInputElement>('mdns-name').value = config.mdns_name ?? '';
   interfacesTouched = false;
   selectedInterfaces = new Set(config.interfaces ?? []);
   get<HTMLInputElement>('private-pts').checked = config.private_pts;
@@ -894,6 +898,11 @@ document.querySelectorAll<HTMLButtonElement>('#port-mode-group button').forEach(
 
 get('fixed-port').addEventListener('input', updateFormState);
 get('mdns-enabled').addEventListener('change', updateFormState);
+get('mdns-name').addEventListener('input', updateFormState);
+get('mdns-name-reset').addEventListener('click', () => {
+  get<HTMLInputElement>('mdns-name').value = '';
+  updateFormState();
+});
 get('allow-adb-root').addEventListener('change', updateFormState);
 get('private-pts').addEventListener('change', updateFormState);
 
@@ -973,6 +982,7 @@ get('settings').addEventListener('submit', (event) => {
     port_mode: draftPortMode,
     fixed_port: port,
     mdns_enabled: get<HTMLInputElement>('mdns-enabled').checked,
+    mdns_name: get<HTMLInputElement>('mdns-name').value.trim() || null,
     interfaces: currentDraftInterfaces(),
     private_pts: get<HTMLInputElement>('private-pts').checked,
     allow_adb_root: get<HTMLInputElement>('allow-adb-root').checked,

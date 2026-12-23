@@ -216,6 +216,7 @@ impl Daemon {
             hosts: self.store.hosts.clone(),
             endpoints: bundle.endpoints.clone(),
             mdns: bundle.mdns_specs.clone(),
+            mdns_name: self.store.config.mdns_name.clone(),
             backend: self.store.config.backend,
             test: self.test,
         };

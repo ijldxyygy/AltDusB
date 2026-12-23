@@ -313,6 +313,28 @@
 
               <div class="setting-row">
                 <div>
+                  <strong data-i18n="mdns_name">mDNS name</strong>
+                  <div class="setting-hint" data-i18n="mdns_name_hint">
+                    Custom discovery name shown on the network; empty keeps the
+                    default altdb-xxxx name.
+                  </div>
+                </div>
+                <div class="mdns-name-controls">
+                  <input
+                    id="mdns-name"
+                    class="port-input name-input"
+                    type="text"
+                    maxlength="63"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button id="mdns-name-reset" class="btn-ghost" type="button"
+                    data-i18n="mdns_name_restore">Restore</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
                   <strong data-i18n="rotate_identity">Rotate TLS identity</strong>
                   <div class="setting-hint" data-i18n="rotate_identity_hint">
                     Regenerates the certificate and GUID; all paired computers must pair again.
