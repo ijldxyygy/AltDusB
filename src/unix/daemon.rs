@@ -28,6 +28,16 @@ extern "C" fn stop_signal(_: i32) {
     STOP.store(true, Ordering::Relaxed);
 }
 
+// Never wait indefinitely for a child that ignored SIGKILL or was reaped by
+// another path; a stuck supervisor is worse than a leaked PID.
+fn reap_bounded(child: &mut Child, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while child.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.try_wait();
+}
+
 struct Bundle {
     endpoints: Vec<Endpoint>,
     listeners: Vec<OwnedFd>,
@@ -158,7 +168,7 @@ impl Daemon {
             if w.child.try_wait().ok().flatten().is_none() {
                 let _ = w.child.kill();
             }
-            let _ = w.child.wait();
+            reap_bounded(&mut w.child, Duration::from_secs(2));
         }
         for s in &mut self.services {
             s.stop();
@@ -175,7 +185,7 @@ impl Daemon {
                     libc::kill(-(s.child.id() as i32), libc::SIGKILL);
                 }
             }
-            let _ = s.child.wait();
+            reap_bounded(&mut s.child, Duration::from_secs(2));
         }
         self.transports.clear();
     }
@@ -203,7 +213,7 @@ impl Daemon {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("no listening interfaces"))?;
         let (a, b) = ipc::pair()?;
-        let child = ipc::spawn("worker", b.as_raw_fd())?;
+        let mut child = ipc::spawn("worker", b.as_raw_fd())?;
         drop(b);
         let fds: Vec<_> = bundle
             .listeners
@@ -220,7 +230,11 @@ impl Daemon {
             backend: self.store.config.backend,
             test: self.test,
         };
-        ipc::send(a.as_raw_fd(), &boot, &fds)?;
+        if let Err(error) = ipc::send(a.as_raw_fd(), &boot, &fds) {
+            let _ = child.kill();
+            reap_bounded(&mut child, Duration::from_secs(2));
+            return Err(error);
+        }
         self.worker = Some(Worker { child, fd: a });
         self.state = "starting".into();
         self.reason = "Checking network worker permissions".into();
@@ -864,7 +878,7 @@ pub fn run(path: &Path, test: bool) -> Result<()> {
 
 pub fn control(path: &Path, request: &Control) -> Result<Value> {
     let mut socket = UnixStream::connect(path.join("control.sock"))?;
-    socket.set_read_timeout(Some(Duration::from_secs(15)))?;
+    socket.set_read_timeout(Some(Duration::from_secs(30)))?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let body = serde_json::to_vec(request)?;
     ensure!(body.len() <= 16384, "control request too large");

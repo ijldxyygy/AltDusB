@@ -150,6 +150,16 @@ pub fn run() -> Result<()> {
     platform::child_setup()?;
     eprintln!("[worker] child_setup ok");
     let fd = unsafe { OwnedFd::from_raw_fd(3) };
+    let mut boot_pfd = libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ready = unsafe { libc::poll(&mut boot_pfd, 1, 5000) };
+    ensure!(
+        ready > 0 && boot_pfd.revents & libc::POLLIN != 0,
+        "worker bootstrap timed out waiting for Boot"
+    );
     let (boot, mut fds) = ipc::receive::<Message>(fd.as_raw_fd())?;
     let Message::Boot {
         identity,

@@ -125,7 +125,8 @@ pub fn send<T: Serialize>(socket: RawFd, message: &T, fds: &[RawFd]) -> Result<(
             std::ptr::copy_nonoverlapping(fds.as_ptr(), libc::CMSG_DATA(c).cast(), fds.len());
         }
     }
-    let n = unsafe { libc::sendmsg(socket, &msg, libc::MSG_NOSIGNAL) };
+    // A stalled peer must never block the daemon's main loop in sendmsg.
+    let n = unsafe { libc::sendmsg(socket, &msg, libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT) };
     if n < 0 {
         return Err(io::Error::last_os_error().into());
     }

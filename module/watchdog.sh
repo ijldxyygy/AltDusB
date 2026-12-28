@@ -13,6 +13,13 @@ chmod 0700 "$STATE" || exit 1
 exec 9>>"$STATE/service.lock" || exit 1
 flock -n 9 || exit 0
 rm -f "$STATE/service.stop" || exit 1
+# Drop any stale response from a previous watchdog/daemon lifetime.
+rm -f "$STATE/native.ack" "$STATE/native.ack.tmp" || exit 1
+BUSYBOX=/data/adb/magisk/busybox
+TIMEOUT=/system/bin/timeout
+if "$BUSYBOX" --list 2>/dev/null | grep -qx timeout; then
+  TIMEOUT="$BUSYBOX timeout"
+fi
 
 PID=
 stopping() {
@@ -32,34 +39,39 @@ check_stop() {
 # complete binder transactions on some devices (vivo): every settings/am call
 # fails with BR_FAILED_REPLY regardless of injected policy rules. The watchdog
 # runs in the magisk domain, so it executes binder-backed settings commands on
-# request. Protocol: native.req ("put 0"|"put 1"|"list") -> native.ack
-# ("ok\n<payload>" or "ERR\n<message>"), published with mv for atomicity.
+# request. Protocol: native.req ("<id> put 0"|"<id> put 1"|"<id> list") ->
+# native.ack ("<id>\nok\n<payload>" or "<id>\nERR\n<message>"), published with
+# mv for atomicity. Every settings call is bounded so a stalled binder cannot
+# freeze the watchdog loop.
 do_native_req() {
   [ -f "$STATE/native.req" ] || return 0
   REQ=$(cat "$STATE/native.req" 2>/dev/null)
   rm -f "$STATE/native.req"
-  case "$REQ" in
+  ID=${REQ%% *}
+  CMD=${REQ#* }
+  [ -n "$ID" ] && [ "$ID" != "$REQ" ] || return 0
+  case "$CMD" in
     "put 0"|"put 1")
-      ERR=$(/system/bin/settings put global adb_enabled "${REQ#put }" 2>&1)
+      ERR=$($TIMEOUT 6 /system/bin/settings put global adb_enabled "${CMD#put }" 2>&1)
       if [ $? -eq 0 ]; then
-        echo ok > "$STATE/native.ack.tmp" && mv "$STATE/native.ack.tmp" "$STATE/native.ack"
+        printf '%s\nok\n' "$ID" > "$STATE/native.ack.tmp" &&
+          mv "$STATE/native.ack.tmp" "$STATE/native.ack"
       else
-        printf 'ERR\n%s\n' "${ERR:-settings put failed}" > "$STATE/native.ack.tmp" &&
+        printf '%s\nERR\n%s\n' "$ID" "${ERR:-settings put failed}" > "$STATE/native.ack.tmp" &&
           mv "$STATE/native.ack.tmp" "$STATE/native.ack"
       fi
       ;;
     list)
-      OUT=$(/system/bin/settings list global 2>&1)
+      OUT=$($TIMEOUT 6 /system/bin/settings list global 2>&1)
       if [ $? -eq 0 ]; then
-        printf 'ok\n%s\n' "$OUT" > "$STATE/native.ack.tmp" &&
+        printf '%s\nok\n%s\n' "$ID" "$OUT" > "$STATE/native.ack.tmp" &&
           mv "$STATE/native.ack.tmp" "$STATE/native.ack"
       else
-        printf 'ERR\n%s\n' "${OUT:-settings list failed}" > "$STATE/native.ack.tmp" &&
+        printf '%s\nERR\n%s\n' "$ID" "${OUT:-settings list failed}" > "$STATE/native.ack.tmp" &&
           mv "$STATE/native.ack.tmp" "$STATE/native.ack"
       fi
       ;;
     *)
-      rm -f "$STATE/native.ack"
       ;;
   esac
 }

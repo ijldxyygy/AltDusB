@@ -7,11 +7,14 @@ use serde::Serialize;
 #[cfg(target_os = "android")]
 use std::ffi::CString;
 use std::{
-    fs,
-    mem,
+    fs, mem,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
-    time::{Duration, Instant},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 #[cfg(all(test, target_os = "linux"))]
 use std::{
@@ -235,6 +238,16 @@ fn native_property_status(adbd: &str, wireless: &str, usb: &str) -> Result<Optio
 pub const SETTINGS_UNAVAILABLE: &str =
     "Debugging settings are temporarily unavailable; keeping connections";
 const SETTINGS_GRACE: Duration = Duration::from_secs(120);
+/// Grace after a real native adbd disappears. During the handover the Android
+/// framework can briefly lose the `settings` service, which must not tear down
+/// the freshly taken-over service.
+const SETTLE_GRACE: Duration = Duration::from_secs(60);
+// All helper requests share one request/ack slot and one watchdog poller.
+// Serialize callers and tag requests with a per-process unique ID so a stale
+// watchdog reply can never be mistaken for the current response.
+static HELPER_LOCK: Mutex<()> = Mutex::new(());
+static HELPER_NONCE: OnceLock<u64> = OnceLock::new();
+static HELPER_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, PartialEq, Eq)]
 enum NativeState {
@@ -296,15 +309,41 @@ pub struct NativeMonitor {
 impl NativeMonitor {
     pub fn start() -> Result<Self> {
         let mut last_clear = None;
+        let mut saw_native = false;
+        let mut settle_until: Option<Instant> = None;
         Self::spawn(move || {
+            let now = Instant::now();
             let processes = native_processes();
+            if matches!(processes, Ok(Some(_))) {
+                saw_native = true;
+                settle_until = None;
+            }
             let settings = if matches!(processes, Ok(None)) {
                 read_native_settings()
             } else {
                 // Do not wait on Android Binder when /proc already requires a pause.
                 Ok(None)
             };
-            native_state(&mut last_clear, processes, settings, Instant::now())
+            let native_clear = matches!(processes, Ok(None));
+            let settings_failed = settings.is_err();
+            let mut state = native_state(&mut last_clear, processes, settings, now);
+            if native_clear {
+                if saw_native && settle_until.is_none() {
+                    settle_until = Some(now + SETTLE_GRACE);
+                }
+                // Only settings failures get settling grace; an explicit
+                // "native debugging enabled" result still pauses immediately.
+                if matches!(state, NativeState::Paused(_))
+                    && settings_failed
+                    && settle_until.is_some_and(|deadline| now < deadline)
+                {
+                    state = NativeState::Grace;
+                }
+                if matches!(state, NativeState::Clear) {
+                    settle_until = None;
+                }
+            }
+            state
         })
     }
 
@@ -404,7 +443,7 @@ pub fn process_running(process: &str) -> Result<bool> {
 fn read_native_settings() -> Result<Option<String>> {
     // Delegated to the watchdog: the daemon's own tree cannot complete binder
     // transactions on vivo devices (see helper_request).
-    let output = helper_request("list", Duration::from_secs(15))?;
+    let output = helper_request("list", Duration::from_secs(8))?;
     native_settings_status(&output)
 }
 
@@ -487,26 +526,35 @@ fn native_settings_status(text: &str) -> Result<Option<String>> {
 // the daemon's domain fails with BR_FAILED_REPLY no matter which SELinux rules
 // are injected, so the daemon delegates all settings work over request files.
 fn helper_request(request: &str, timeout: Duration) -> Result<String> {
+    let _guard = HELPER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::path::PathBuf::from(DATA_DIR);
     let ack = dir.join("native.ack");
     let req_tmp = dir.join("native.req.tmp");
     let req = dir.join("native.req");
+    let nonce = *HELPER_NONCE.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64
+    });
+    let id = format!("{nonce}-{}", HELPER_SEQ.fetch_add(1, Ordering::Relaxed));
     let _ = fs::remove_file(&ack);
-    fs::write(&req_tmp, request)?;
+    fs::write(&req_tmp, format!("{id} {request}\n"))?;
     fs::rename(&req_tmp, &req)?; // atomic publish for the watchdog poller
     let deadline = Instant::now() + timeout;
     loop {
         match fs::read_to_string(&ack) {
             Ok(text) => {
-                let text = text.trim_end_matches('\n');
-                let (head, payload) = text.split_once('\n').unwrap_or((text, ""));
+                let mut lines = text.split('\n');
+                if lines.next().map(str::trim) == Some(id.as_str()) {
+                    let head = lines.next().unwrap_or("").trim();
+                    let payload = lines.collect::<Vec<_>>().join("\n");
+                    let _ = fs::remove_file(&ack);
+                    ensure!(head == "ok", "settings helper failed: {}", payload.trim());
+                    return Ok(payload.trim_end_matches('\n').to_string());
+                }
+                // Stale ack from an earlier process or request; discard it.
                 let _ = fs::remove_file(&ack);
-                ensure!(
-                    head == "ok",
-                    "settings helper failed: {}",
-                    payload.trim()
-                );
-                return Ok(payload.to_string());
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
@@ -522,7 +570,7 @@ fn helper_request(request: &str, timeout: Duration) -> Result<String> {
 fn set_adb_enabled(enable: bool) -> Result<()> {
     helper_request(
         &format!("put {}", if enable { "1" } else { "0" }),
-        Duration::from_secs(15),
+        Duration::from_secs(8),
     )
     .map(|_| ())
 }
@@ -533,7 +581,10 @@ fn wait_adbd_stopped(timeout: Duration) -> Result<()> {
         if property("init.svc.adbd")? == "stopped" {
             return Ok(());
         }
-        ensure!(Instant::now() < deadline, "native adbd did not stop in time");
+        ensure!(
+            Instant::now() < deadline,
+            "native adbd did not stop in time"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }
