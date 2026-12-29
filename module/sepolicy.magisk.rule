@@ -7,28 +7,119 @@ type altdb_net { domain }
 # connectto stays denied as defense in depth: the worker talks over inherited
 # FDs only, and seccomp blocks connect() regardless.
 deny altdb_net magisk unix_stream_socket connectto
-allow altdb_net altdb_net process { fork sigchld }
+allow altdb_net altdb_net process fork
+allow altdb_net altdb_net process sigchld
 allow altdb_net altdb_net fd use
 allow altdb_net shell fd use
-allow altdb_net magisk unix_stream_socket { read write getattr getopt setopt ioctl shutdown }
-allow altdb_net altdb_net unix_stream_socket { create read write getattr getopt setopt ioctl shutdown }
-allow altdb_net altdb_net tcp_socket { create read write getattr getopt setopt ioctl accept listen shutdown }
-allow altdb_net magisk tcp_socket { read write getattr getopt setopt ioctl accept listen shutdown }
-allow altdb_net magisk vsock_socket { read write getattr getopt setopt ioctl accept listen shutdown }
-allow altdb_net altdb_net vsock_socket { read write getattr getopt setopt ioctl accept listen shutdown }
+allow altdb_net magisk unix_stream_socket read
+allow altdb_net magisk unix_stream_socket write
+allow altdb_net magisk unix_stream_socket getattr
+allow altdb_net magisk unix_stream_socket getopt
+allow altdb_net magisk unix_stream_socket setopt
+allow altdb_net magisk unix_stream_socket ioctl
+allow altdb_net magisk unix_stream_socket shutdown
+allow altdb_net altdb_net unix_stream_socket create
+allow altdb_net altdb_net unix_stream_socket read
+allow altdb_net altdb_net unix_stream_socket write
+allow altdb_net altdb_net unix_stream_socket getattr
+allow altdb_net altdb_net unix_stream_socket getopt
+allow altdb_net altdb_net unix_stream_socket setopt
+allow altdb_net altdb_net unix_stream_socket ioctl
+allow altdb_net altdb_net unix_stream_socket shutdown
+allow altdb_net altdb_net tcp_socket create
+allow altdb_net altdb_net tcp_socket read
+allow altdb_net altdb_net tcp_socket write
+allow altdb_net altdb_net tcp_socket getattr
+allow altdb_net altdb_net tcp_socket getopt
+allow altdb_net altdb_net tcp_socket setopt
+allow altdb_net altdb_net tcp_socket ioctl
+allow altdb_net altdb_net tcp_socket accept
+allow altdb_net altdb_net tcp_socket listen
+allow altdb_net altdb_net tcp_socket shutdown
+allow altdb_net magisk tcp_socket read
+allow altdb_net magisk tcp_socket write
+allow altdb_net magisk tcp_socket getattr
+allow altdb_net magisk tcp_socket getopt
+allow altdb_net magisk tcp_socket setopt
+allow altdb_net magisk tcp_socket ioctl
+allow altdb_net magisk tcp_socket accept
+allow altdb_net magisk tcp_socket listen
+allow altdb_net magisk tcp_socket shutdown
+allow altdb_net magisk vsock_socket read
+allow altdb_net magisk vsock_socket write
+allow altdb_net magisk vsock_socket getattr
+allow altdb_net magisk vsock_socket getopt
+allow altdb_net magisk vsock_socket setopt
+allow altdb_net magisk vsock_socket ioctl
+allow altdb_net magisk vsock_socket accept
+allow altdb_net magisk vsock_socket listen
+allow altdb_net magisk vsock_socket shutdown
+allow altdb_net altdb_net vsock_socket read
+allow altdb_net altdb_net vsock_socket write
+allow altdb_net altdb_net vsock_socket getattr
+allow altdb_net altdb_net vsock_socket getopt
+allow altdb_net altdb_net vsock_socket setopt
+allow altdb_net altdb_net vsock_socket ioctl
+allow altdb_net altdb_net vsock_socket accept
+allow altdb_net altdb_net vsock_socket listen
+allow altdb_net altdb_net vsock_socket shutdown
 # Reverse listeners are created after the binder drops to shell. Their labels
 # remain shell when passed through the supervisor to the network process.
-allow altdb_net shell tcp_socket { read write getattr getopt setopt ioctl accept listen shutdown }
-allow altdb_net shell unix_stream_socket { read write getattr getopt setopt ioctl accept listen shutdown }
-allow altdb_net altdb_net udp_socket { read write getattr getopt setopt ioctl sendto recvfrom }
-allow altdb_net magisk udp_socket { read write getattr getopt setopt ioctl sendto recvfrom }
-allow altdb_net node node { recvfrom sendto }
-allow altdb_net netif netif { ingress egress }
-allow altdb_net system_file file { read open getattr map }
-allow altdb_net system_lib_file file { read open getattr map }
-allow altdb_net null_device chr_file { read write getattr }
-allow altdb_net random_device chr_file { read open getattr }
-allow shell magisk unix_stream_socket { setopt ioctl shutdown }
+allow altdb_net shell tcp_socket read
+allow altdb_net shell tcp_socket write
+allow altdb_net shell tcp_socket getattr
+allow altdb_net shell tcp_socket getopt
+allow altdb_net shell tcp_socket setopt
+allow altdb_net shell tcp_socket ioctl
+allow altdb_net shell tcp_socket accept
+allow altdb_net shell tcp_socket listen
+allow altdb_net shell tcp_socket shutdown
+allow altdb_net shell unix_stream_socket read
+allow altdb_net shell unix_stream_socket write
+allow altdb_net shell unix_stream_socket getattr
+allow altdb_net shell unix_stream_socket getopt
+allow altdb_net shell unix_stream_socket setopt
+allow altdb_net shell unix_stream_socket ioctl
+allow altdb_net shell unix_stream_socket accept
+allow altdb_net shell unix_stream_socket listen
+allow altdb_net shell unix_stream_socket shutdown
+allow altdb_net altdb_net udp_socket read
+allow altdb_net altdb_net udp_socket write
+allow altdb_net altdb_net udp_socket getattr
+allow altdb_net altdb_net udp_socket getopt
+allow altdb_net altdb_net udp_socket setopt
+allow altdb_net altdb_net udp_socket ioctl
+allow altdb_net altdb_net udp_socket sendto
+allow altdb_net altdb_net udp_socket recvfrom
+allow altdb_net magisk udp_socket read
+allow altdb_net magisk udp_socket write
+allow altdb_net magisk udp_socket getattr
+allow altdb_net magisk udp_socket getopt
+allow altdb_net magisk udp_socket setopt
+allow altdb_net magisk udp_socket ioctl
+allow altdb_net magisk udp_socket sendto
+allow altdb_net magisk udp_socket recvfrom
+allow altdb_net node node recvfrom
+allow altdb_net node node sendto
+allow altdb_net netif netif ingress
+allow altdb_net netif netif egress
+allow altdb_net system_file file read
+allow altdb_net system_file file open
+allow altdb_net system_file file getattr
+allow altdb_net system_file file map
+allow altdb_net system_lib_file file read
+allow altdb_net system_lib_file file open
+allow altdb_net system_lib_file file getattr
+allow altdb_net system_lib_file file map
+allow altdb_net null_device chr_file read
+allow altdb_net null_device chr_file write
+allow altdb_net null_device chr_file getattr
+allow altdb_net random_device chr_file read
+allow altdb_net random_device chr_file open
+allow altdb_net random_device chr_file getattr
+allow shell magisk unix_stream_socket setopt
+allow shell magisk unix_stream_socket ioctl
+allow shell magisk unix_stream_socket shutdown
 
 # ---------------------------------------------------------------------------
 # Independent supervisor domain. The supervisor leaves u:r:magisk:s0 via
@@ -39,50 +130,198 @@ type altdb { domain }
 permissive altdb
 allow magisk altdb process dyntransition
 allow magisk altdb fd use
-allow altdb altdb process { fork sigchld transition setpgid getpgid }
+# vivo/Magisk note: multi-perm `{ }` sets are silently dropped when the rules
+# are injected at boot time (observed for process, fifo_file, capability and
+# binder classes). Every multi-perm line below is therefore expanded to one
+# permission per line by scripts/expand_sepolicy.py; keep sets out of this
+# file when adding rules.
+allow altdb altdb process fork
+allow altdb altdb process sigchld
+allow altdb altdb process transition
+allow altdb altdb process setpgid
+allow altdb altdb process getpgid
+allow altdb altdb process getsched
 allow altdb altdb fd use
 allow altdb altdb_net process dyntransition
 allow altdb altdb_net fd use
 allow altdb shell fd use
 # /proc/self/exe is a symlink labelled with the process' own domain; std's
 # current_exe() readlinks it on every worker spawn.
-allow altdb altdb lnk_file { read getattr }
-allow altdb proc lnk_file { read getattr }
-allow altdb proc file { read write open getattr }
+allow altdb altdb lnk_file read
+allow altdb altdb lnk_file getattr
+allow altdb proc lnk_file read
+allow altdb proc lnk_file getattr
+allow altdb proc file read
+allow altdb proc file write
+allow altdb proc file open
+allow altdb proc file getattr
 # State, logs, locks and the control socket live under /data/adb.
-allow altdb adb_data_file dir { search read write open getattr add_name remove_name setattr rmdir }
-allow altdb adb_data_file file { read write open create getattr setattr unlink append lock map rename link execute execute_no_trans }
-allow altdb adb_data_file sock_file { create setattr unlink getattr read write open }
+allow altdb adb_data_file dir search
+allow altdb adb_data_file dir read
+allow altdb adb_data_file dir write
+allow altdb adb_data_file dir open
+allow altdb adb_data_file dir getattr
+allow altdb adb_data_file dir add_name
+allow altdb adb_data_file dir remove_name
+allow altdb adb_data_file dir setattr
+allow altdb adb_data_file dir rmdir
+allow altdb adb_data_file file read
+allow altdb adb_data_file file write
+allow altdb adb_data_file file open
+allow altdb adb_data_file file create
+allow altdb adb_data_file file getattr
+allow altdb adb_data_file file setattr
+allow altdb adb_data_file file unlink
+allow altdb adb_data_file file append
+allow altdb adb_data_file file lock
+allow altdb adb_data_file file map
+allow altdb adb_data_file file rename
+allow altdb adb_data_file file link
+allow altdb adb_data_file file execute
+allow altdb adb_data_file file execute_no_trans
+allow altdb adb_data_file sock_file create
+allow altdb adb_data_file sock_file setattr
+allow altdb adb_data_file sock_file unlink
+allow altdb adb_data_file sock_file getattr
+allow altdb adb_data_file sock_file read
+allow altdb adb_data_file sock_file write
+allow altdb adb_data_file sock_file open
 # Module binary execution and version probing of the manager itself.
-allow altdb magisk_file dir { search getattr open read }
-allow altdb magisk_file file { read open getattr map execute execute_no_trans }
-allow altdb system_file file { read open getattr map execute execute_no_trans }
+allow altdb magisk_file dir search
+allow altdb magisk_file dir getattr
+allow altdb magisk_file dir open
+allow altdb magisk_file dir read
+allow altdb magisk_file file read
+allow altdb magisk_file file open
+allow altdb magisk_file file getattr
+allow altdb magisk_file file map
+allow altdb magisk_file file execute
+allow altdb magisk_file file execute_no_trans
+allow altdb system_file file read
+allow altdb system_file file open
+allow altdb system_file file getattr
+allow altdb system_file file map
+allow altdb system_file file execute
+allow altdb system_file file execute_no_trans
 # Control socket, listener creation and mDNS on-demand sockets.
-allow altdb altdb unix_stream_socket { create bind listen accept read write getattr getopt setopt ioctl shutdown connectto lock }
-allow altdb altdb tcp_socket { create bind listen accept read write getattr getopt setopt ioctl shutdown lock }
-allow altdb altdb udp_socket { create bind read write getattr getopt setopt ioctl sendto recvfrom shutdown }
-# Rust std's fork+exec creates a CLOEXEC pipe per spawn (fifo_file).
-allow altdb altdb fifo_file { create read write getattr setattr unlink lock append open }
-allow altdb altdb netlink_route_socket { create bind read write getattr getopt setopt nlmsg_read nlmsg_readpriv }
+allow altdb altdb unix_stream_socket create
+allow altdb altdb unix_stream_socket bind
+allow altdb altdb unix_stream_socket listen
+allow altdb altdb unix_stream_socket accept
+allow altdb altdb unix_stream_socket read
+allow altdb altdb unix_stream_socket write
+allow altdb altdb unix_stream_socket getattr
+allow altdb altdb unix_stream_socket getopt
+allow altdb altdb unix_stream_socket setopt
+allow altdb altdb unix_stream_socket ioctl
+allow altdb altdb unix_stream_socket shutdown
+allow altdb altdb unix_stream_socket connectto
+allow altdb altdb unix_stream_socket lock
+allow altdb altdb tcp_socket create
+allow altdb altdb tcp_socket bind
+allow altdb altdb tcp_socket listen
+allow altdb altdb tcp_socket accept
+allow altdb altdb tcp_socket read
+allow altdb altdb tcp_socket write
+allow altdb altdb tcp_socket getattr
+allow altdb altdb tcp_socket getopt
+allow altdb altdb tcp_socket setopt
+allow altdb altdb tcp_socket ioctl
+allow altdb altdb tcp_socket shutdown
+allow altdb altdb tcp_socket lock
+allow altdb altdb udp_socket create
+allow altdb altdb udp_socket bind
+allow altdb altdb udp_socket read
+allow altdb altdb udp_socket write
+allow altdb altdb udp_socket getattr
+allow altdb altdb udp_socket getopt
+allow altdb altdb udp_socket setopt
+allow altdb altdb udp_socket ioctl
+allow altdb altdb udp_socket sendto
+allow altdb altdb udp_socket recvfrom
+allow altdb altdb udp_socket shutdown
+# Rust std's fork+exec creates a CLOEXEC pipe per spawn (fifo_file); each
+# permission listed separately — the boot-time injector drops `{ }` sets.
+allow altdb altdb fifo_file create
+allow altdb altdb fifo_file read
+allow altdb altdb fifo_file write
+allow altdb altdb fifo_file getattr
+allow altdb altdb fifo_file setattr
+allow altdb altdb fifo_file unlink
+allow altdb altdb fifo_file lock
+allow altdb altdb fifo_file append
+allow altdb altdb fifo_file open
+# std's thread setup calls sched_getscheduler, and libc logging uses an
+# unconnected unix dgram socket.
+allow altdb altdb unix_dgram_socket connect
+allow altdb altdb netlink_route_socket create
+allow altdb altdb netlink_route_socket bind
+allow altdb altdb netlink_route_socket read
+allow altdb altdb netlink_route_socket write
+allow altdb altdb netlink_route_socket getattr
+allow altdb altdb netlink_route_socket getopt
+allow altdb altdb netlink_route_socket setopt
+allow altdb altdb netlink_route_socket nlmsg_read
+allow altdb altdb netlink_route_socket nlmsg_readpriv
 allow altdb node tcp_socket node_bind
 allow altdb port_type tcp_socket name_bind
 allow altdb port_type udp_socket name_bind
-allow altdb netif netif { egress ingress }
+allow altdb netif netif egress
+allow altdb netif netif ingress
 # Wi-Fi classification reads /sys/class/net/* (sysfs_net labels) and the
 # native-adbd monitor reads properties and /proc.
-allow altdb sysfs dir { search read open getattr }
-allow altdb sysfs file { read open getattr }
-allow altdb sysfs_net dir { search read open getattr }
-allow altdb sysfs_net file { read open getattr }
-allow altdb property_type file { read getattr map open }
-allow altdb null_device chr_file { read write open getattr }
-allow altdb random_device chr_file { read open getattr }
+allow altdb sysfs dir search
+allow altdb sysfs dir read
+allow altdb sysfs dir open
+allow altdb sysfs dir getattr
+allow altdb sysfs file read
+allow altdb sysfs file open
+allow altdb sysfs file getattr
+allow altdb sysfs_net dir search
+allow altdb sysfs_net dir read
+allow altdb sysfs_net dir open
+allow altdb sysfs_net dir getattr
+allow altdb sysfs_net file read
+allow altdb sysfs_net file open
+allow altdb sysfs_net file getattr
+allow altdb property_type file read
+allow altdb property_type file getattr
+allow altdb property_type file map
+allow altdb property_type file open
+allow altdb null_device chr_file read
+allow altdb null_device chr_file write
+allow altdb null_device chr_file open
+allow altdb null_device chr_file getattr
+allow altdb random_device chr_file read
+allow altdb random_device chr_file open
+allow altdb random_device chr_file getattr
 # Sockets and fds the supervisor passes to the enforcing altdb_net worker are
 # labelled with the supervisor's own domain; the worker needs use rights.
 allow altdb_net altdb fd use
-allow altdb_net altdb tcp_socket { read write getattr getopt setopt ioctl accept listen shutdown }
-allow altdb_net altdb unix_stream_socket { read write getattr getopt setopt ioctl shutdown }
-allow altdb_net altdb udp_socket { read write getattr getopt setopt ioctl sendto recvfrom }
+allow altdb_net altdb tcp_socket read
+allow altdb_net altdb tcp_socket write
+allow altdb_net altdb tcp_socket getattr
+allow altdb_net altdb tcp_socket getopt
+allow altdb_net altdb tcp_socket setopt
+allow altdb_net altdb tcp_socket ioctl
+allow altdb_net altdb tcp_socket accept
+allow altdb_net altdb tcp_socket listen
+allow altdb_net altdb tcp_socket shutdown
+allow altdb_net altdb unix_stream_socket read
+allow altdb_net altdb unix_stream_socket write
+allow altdb_net altdb unix_stream_socket getattr
+allow altdb_net altdb unix_stream_socket getopt
+allow altdb_net altdb unix_stream_socket setopt
+allow altdb_net altdb unix_stream_socket ioctl
+allow altdb_net altdb unix_stream_socket shutdown
+allow altdb_net altdb udp_socket read
+allow altdb_net altdb udp_socket write
+allow altdb_net altdb udp_socket getattr
+allow altdb_net altdb udp_socket getopt
+allow altdb_net altdb udp_socket setopt
+allow altdb_net altdb udp_socket ioctl
+allow altdb_net altdb udp_socket sendto
+allow altdb_net altdb udp_socket recvfrom
 
 # Binder and service lookups. servicemanager resolves service finds in
 # userspace, where per-domain permissive mode does NOT apply; the reply
@@ -108,6 +347,11 @@ allow altdb activity_service service_manager find
 # those files carry the owning process' domain label, so the read must be
 # wildcarded (magiskpolicy rejects the `domain` attribute as a target but
 # accepts `*`, which it normalizes to the domain attribute).
-allow altdb * dir { search open read getattr }
-allow altdb * file { open read getattr }
+allow altdb * dir search
+allow altdb * dir open
+allow altdb * dir read
+allow altdb * dir getattr
+allow altdb * file open
+allow altdb * file read
+allow altdb * file getattr
 allow altdb altdb capability sys_ptrace

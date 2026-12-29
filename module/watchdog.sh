@@ -16,6 +16,20 @@ rm -f "$STATE/service.stop" || exit 1
 # Drop any stale response from a previous watchdog/daemon lifetime.
 rm -f "$STATE/native.ack" "$STATE/native.ack.tmp" || exit 1
 BUSYBOX=/data/adb/magisk/busybox
+# Magisk's boot-time sepolicy.rule application silently drops statements on
+# some devices (vivo): after a reboot the altdb domain is enforcing again and
+# the daemon dies at its first spawn ("CLOEXEC pipe failed: Permission
+# denied"). The watchdog runs in the magisk domain, so it re-applies the
+# module policy through magiskpolicy --live itself; a CLI apply was verified
+# to work where boot-time injection does not.
+POLICY=/data/adb/magisk/magiskpolicy
+[ -x "$POLICY" ] || POLICY=/data/adb/ksu/bin/magiskpolicy
+apply_policy() {
+  if [ -x "$POLICY" ] && [ -f "$MODDIR/sepolicy.rule" ]; then
+    "$POLICY" --live --apply "$MODDIR/sepolicy.rule" >/dev/null 2>&1
+  fi
+}
+apply_policy
 TIMEOUT=/system/bin/timeout
 if "$BUSYBOX" --list 2>/dev/null | grep -qx timeout; then
   TIMEOUT="$BUSYBOX timeout"
@@ -79,6 +93,10 @@ do_native_req() {
 DELAY=1
 while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
   check_stop
+  # Re-assert the policy on every daemon start: a live policy reload by
+  # another module (or a boot-time injection miss) would otherwise leave the
+  # altdb domain enforcing, which kills the daemon at its first spawn.
+  apply_policy
   START=$(date +%s)
   "$MODDIR/bin/altdb" daemon 9>&- >"$STATE/service.log" 2>&1 &
   PID=$!
