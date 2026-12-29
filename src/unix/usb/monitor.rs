@@ -4,10 +4,13 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{fs, path::Path};
 
 pub(super) fn native_idle() -> bool {
-    matches!(
-        platform::property("init.svc.adbd").as_deref(),
-        Ok("stopped" | "")
-    )
+    // Keep USB takeover in lockstep with the daemon's native debugging
+    // policy. A single init.svc.adbd check misses native wireless debugging
+    // (persist.adb.tls_server.enable) and an active USB adb configuration,
+    // so check every native debug channel and any live adbd process. Any
+    // read failure is conservatively treated as busy.
+    matches!(platform::native_properties(), Ok(None))
+        && matches!(platform::native_processes(), Ok(None))
 }
 pub(super) fn boot_open() -> Result<bool> {
     Ok(Lifetime::Boot

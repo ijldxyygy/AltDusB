@@ -5,9 +5,25 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::json;
 use std::path::Path;
 
+fn report_error(e: &anyhow::Error) {
+    use std::io::Write;
+    // Never let error reporting itself abort the process: after a service
+    // downgrades to the shell domain, writing to a supervisor-owned log fd
+    // can fail with EACCES and turn every failure into a silent SIGABRT.
+    for mut target in [Box::new(std::io::stderr()) as Box<dyn Write>] {
+        let _ = writeln!(target, "altdb: {e}");
+    }
+    for path in ["/data/adb/altdb/service.log", "/data/local/tmp/altdb-svc.log"] {
+        if let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let mut file = Box::new(file) as Box<dyn Write>;
+            let _ = writeln!(file, "altdb: {e}");
+        }
+    }
+}
+
 fn main() {
     if let Err(e) = run() {
-        eprintln!("altdb: {e}");
+        report_error(&e);
         if e.is::<altdb::unix::store::AlreadyRunning>() {
             std::process::exit(73);
         }

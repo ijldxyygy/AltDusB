@@ -215,15 +215,23 @@ pub fn restrict_service(root: bool, test: bool) -> Result<()> {
         return Ok(());
     }
     if root {
-        return ksu::context(check()?.root_context());
+        let r = ksu::context(check()?.root_context());
+        crate::unix::services::mark(format!("restrict root-context done ok={}", r.is_ok()));
+        return r;
     }
-    ksu::identity(
+    crate::unix::services::mark("restrict identity start");
+    let r = ksu::identity(
         2000,
         &[
             1004, 1007, 1011, 1015, 1028, 1078, 3001, 3002, 3003, 3006, 3009, 3011,
         ],
-    )?;
-    ksu::context(SHELL_CONTEXT)
+    );
+    crate::unix::services::mark(format!("restrict identity done ok={}", r.is_ok()));
+    r?;
+    crate::unix::services::mark("restrict shell-context start");
+    let c = ksu::context(SHELL_CONTEXT);
+    crate::unix::services::mark(format!("restrict shell-context done ok={}", c.is_ok()));
+    c
 }
 
 /// Invoked only in a disposable local diagnostic process. It execs su after

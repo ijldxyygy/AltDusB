@@ -93,7 +93,10 @@ pub fn prevent_escalation() -> Result<()> {
 }
 
 pub fn context(name: &str) -> Result<()> {
-    fs::write("/proc/thread-self/attr/current", name)?;
+    super::services::mark("context write start");
+    let r = fs::write("/proc/thread-self/attr/current", name);
+    super::services::mark(format!("context write done ok={}", r.is_ok()));
+    r?;
     Ok(())
 }
 
@@ -113,15 +116,18 @@ pub(super) fn identity(uid: u32, groups: &[u32]) -> Result<()> {
             "capability bounding drop failed"
         );
     }
+    super::services::mark("identity capdrop done");
     ensure!(
         unsafe { libc::setgroups(groups.len(), groups.as_ptr()) } == 0,
         "setgroups failed"
     );
+    super::services::mark("identity setgroups ok");
     ensure!(
         unsafe { libc::setresgid(uid, uid, uid) } == 0
             && unsafe { libc::setresuid(uid, uid, uid) } == 0,
         "identity drop failed"
     );
+    super::services::mark("identity gid/uid ok");
     #[repr(C)]
     struct Header {
         version: u32,
@@ -147,10 +153,12 @@ pub(super) fn identity(uid: u32, groups: &[u32]) -> Result<()> {
         unsafe { libc::syscall(libc::SYS_capset, &header, data.as_ptr()) } == 0,
         "capability drop failed"
     );
+    super::services::mark("identity capset ok");
     ensure!(
         unsafe { libc::getuid() } == uid && unsafe { libc::geteuid() } == uid,
         "identity verification failed"
     );
+    super::services::mark("identity ok");
     Ok(())
 }
 

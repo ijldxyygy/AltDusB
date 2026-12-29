@@ -337,8 +337,8 @@ pub(super) fn run(mode: Lifetime, log: impl Fn(&str)) -> Result<()> {
             break;
         }
         if !monitor::native_idle() {
-            if waiting != "paused for native adbd" {
-                waiting = "paused for native adbd".to_owned();
+            if waiting != "paused for native debugging" {
+                waiting = "paused for native debugging".to_owned();
                 log(&waiting);
             }
             if boot {

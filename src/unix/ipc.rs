@@ -217,6 +217,18 @@ pub fn spawn(mode: &str, fd: RawFd) -> Result<Child> {
         {
             cmd.stderr(Stdio::from(file));
         }
+    } else if matches!(mode, "service" | "usb-managed") {
+        // The service/pty subprocess runs the shell downgrade chain
+        // (identity + SELinux context) where a failure aborts the whole
+        // adb shell/exec/sync session. Hoist its stderr into an append-only
+        // diagnostics log instead of /dev/null so the exact step is visible.
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(format!("{}/service.log", crate::config::DATA_DIR))
+        {
+            cmd.stderr(Stdio::from(file));
+        }
     }
     #[cfg(not(target_os = "android"))]
     cmd.stderr(Stdio::inherit());

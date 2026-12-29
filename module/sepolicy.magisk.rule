@@ -117,6 +117,29 @@ allow altdb_net null_device chr_file getattr
 allow altdb_net random_device chr_file read
 allow altdb_net random_device chr_file open
 allow altdb_net random_device chr_file getattr
+# Shell services: restrict_service() drops the worker to uid 2000 /
+# u:r:shell:s0, then the shell/bind/sync branches talk back over the IPC
+# socket the supervisor passed in. That descriptor carries the supervisor's
+# domain at socketpair time (altdb normally; magisk if the supervisor could
+# not dyntransition), so POST-transition use of it needs both `fd use` (the
+# descriptor's label != current u:r:shell:s0) and the socket permissions.
+# Without these every read/write/setopt on the inherited socket returns
+# EACCES and the whole adb shell/v2/bind/sync session dies silently right
+# after the child execs. Keep one permission per line: vivo's boot-time
+# injector silently drops `{ }` sets.
+allow shell altdb fd use
+allow shell altdb unix_stream_socket read
+allow shell altdb unix_stream_socket write
+allow shell altdb unix_stream_socket getattr
+allow shell altdb unix_stream_socket getopt
+allow shell altdb unix_stream_socket setopt
+allow shell altdb unix_stream_socket ioctl
+allow shell altdb unix_stream_socket shutdown
+allow shell magisk fd use
+allow shell magisk unix_stream_socket read
+allow shell magisk unix_stream_socket write
+allow shell magisk unix_stream_socket getattr
+allow shell magisk unix_stream_socket getopt
 allow shell magisk unix_stream_socket setopt
 allow shell magisk unix_stream_socket ioctl
 allow shell magisk unix_stream_socket shutdown

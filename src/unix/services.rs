@@ -35,6 +35,17 @@ extern "C" fn terminate(_: i32) {
     }
 }
 
+pub(super) fn mark(msg: impl AsRef<str>) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/data/local/tmp/altdb-svc.log")
+    {
+        let _ = writeln!(f, "[{}] {}", std::process::id(), msg.as_ref());
+    }
+}
+
 pub fn run() -> Result<()> {
     platform::child_setup()?;
     let bootstrap = unsafe { OwnedFd::from_raw_fd(3) };
@@ -42,6 +53,7 @@ pub fn run() -> Result<()> {
     ensure!(fds.len() == 1, "service requires one data descriptor");
     let mut stream: UnixStream = fds.remove(0).into();
     drop(bootstrap);
+    mark(format!("start name={} bind={} root={} private={}", start.name, start.bind, start.root, start.private_pts));
     let prepared = if start.private_pts && !start.bind && start.name.starts_with("shell") {
         let args = ShellArgs::parse(&start.name)?;
         if args.pty {
@@ -52,8 +64,11 @@ pub fn run() -> Result<()> {
     } else {
         None
     };
+    mark("restrict");
     platform::restrict_service(start.root, start.test)?;
+    mark(format!("restrict-ok uid={}", unsafe { libc::getuid() }));
     if start.bind {
+        mark("branch-bind");
         let (fd, spec) = network::reverse_listener(&start.name)?;
         ipc::send(stream.as_raw_fd(), &spec, &[fd.as_raw_fd()])?;
         // Keep filesystem socket ownership until the supervisor ends the binder.
@@ -65,18 +80,22 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     if start.name == "sync:" {
+        mark("branch-sync");
         return sync::serve(&mut stream);
     }
     if let Some(spec) = start.name.strip_prefix("tcp:") {
+        mark("branch-tcp");
         let port = spec.parse::<u16>()?;
         let socket = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))?;
         return relay(stream, socket);
     }
     if start.name.starts_with("localabstract:") || start.name.starts_with("localfilesystem:") {
+        mark("branch-local");
         let socket: UnixStream = network::unix_socket(&start.name, false)?.into();
         return relay(stream, socket);
     }
     let args = ShellArgs::parse(&start.name)?;
+    mark(format!("branch-shell {:?} sh={} prepared={}", args, unsafe { libc::getuid() }, prepared.is_some()));
     shell(stream, args, start.root, start.test, prepared)
 }
 
@@ -357,15 +376,26 @@ fn shell(
     let pty = args.pty;
     unsafe {
         command.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+            mark("pre_exec entered");
+            let r = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
+            mark(format!("pre_exec pdeathsig rc={}", r));
+            if r != 0 {
                 return Err(io::Error::last_os_error());
             }
             if pty {
-                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                let s = libc::setsid();
+                let t = if s >= 0 { libc::ioctl(0, libc::TIOCSCTTY as _, 0) } else { -1 };
+                mark(format!("pre_exec setsid={} ioctl={}", s, t));
+                if s < 0 || t < 0 {
                     return Err(io::Error::last_os_error());
                 }
-            } else if libc::setpgid(0, 0) < 0 {
-                return Err(io::Error::last_os_error());
+            } else {
+                let pg = libc::setpgid(0, 0);
+                let pg_errno = io::Error::last_os_error().raw_os_error();
+                mark(format!("pre_exec setpgid rc={} errno={:?}", pg, pg_errno));
+                if pg < 0 {
+                    return Err(io::Error::last_os_error());
+                }
             }
             Ok(())
         });
@@ -374,8 +404,13 @@ fn shell(
         libc::signal(libc::SIGTERM, terminate as *const () as usize);
         libc::signal(libc::SIGHUP, terminate as *const () as usize);
     }
-    let mut child = command.spawn()?;
+    let mut child = command.spawn().map_err(|e| {
+        mark(format!("spawn error errno={:?}", e.raw_os_error()));
+        e
+    })?;
+    mark("spawn ok");
     drop(command);
+    mark("drop(command) done");
     let (master, _namespace) = match terminal {
         Some(terminal) => {
             drop(terminal.slave);
@@ -383,9 +418,11 @@ fn shell(
         }
         None => (None, None),
     };
+    mark(format!("post terminal master={}", master.is_some()));
     let pid = child.id() as i32;
     CHILD.store(pid, Ordering::Relaxed);
     let writer = Arc::new(Mutex::new(socket.try_clone()?));
+    mark("writer try_clone ok");
     let mut readers = vec![];
     let stdin: File;
     if let Some(master) = master {
@@ -397,6 +434,7 @@ fn shell(
         stdin = File::from(OwnedFd::from(child.stdin.take().unwrap()));
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
+        mark("child stdio take ok");
         for (reader, channel) in [
             (File::from(OwnedFd::from(out)), 1),
             (File::from(OwnedFd::from(err)), 2),
@@ -407,6 +445,7 @@ fn shell(
         }
     }
     let incoming = socket.try_clone()?;
+    mark("incoming try_clone ok");
     let v2 = args.v2;
     let input_thread = thread::spawn(move || input(incoming, stdin, v2, pty, pid));
     let status = child.wait()?;
